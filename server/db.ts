@@ -3228,10 +3228,13 @@ export async function getDb(): Promise<TripSplitDatabase> {
   }
 
   try {
+    const isLocalDb =
+      /localhost|127\.0\.0\.1/.test(dbUrl) || /[?&]sslmode=disable\b/i.test(dbUrl);
     const pool = new Pool({
       connectionString: dbUrl,
-      connectionTimeoutMillis: 2500,
+      connectionTimeoutMillis: 10000,
       max: 5,
+      ...(isLocalDb ? {} : { ssl: { rejectUnauthorized: false } }),
     });
     await pool.query(POSTGRES_SCHEMA_SQL);
     g.__tripsplitPool = pool;
@@ -3246,6 +3249,10 @@ export async function getDb(): Promise<TripSplitDatabase> {
     g.__tripsplitDbMode = 'local';
     return new LocalRelationalRepository();
   }
+}
+
+export function getDbStorageMode(): 'postgres' | 'local' {
+  return g.__tripsplitDbMode === 'postgres' ? 'postgres' : 'local';
 }
 
 export function resetDbCacheForTests(): void {
