@@ -7,14 +7,18 @@ import {
   Check,
   CheckCircle2,
   Copy,
+  Download,
   Lock,
+  Printer,
+  QrCode,
   ShieldCheck,
   Wallet,
   X,
 } from 'lucide-react';
 import type { ExpenseCategory } from '../src/domain/types';
 import { describeMemberStatusSentence } from './travel-photos';
-import type { WorkspaceDTO } from './types';
+import UpiQrModal from './UpiQrModal';
+import type { SettlementTransfer, WorkspaceDTO } from './types';
 
 interface SettlementTabProps {
   workspace: WorkspaceDTO;
@@ -54,6 +58,7 @@ export default function SettlementTab({
   const [copied, setCopied] = useState(false);
   const [busyKey, setBusyKey] = useState<string | null>(null);
   const [selectedUserId, setSelectedUserId] = useState(workspace.currentUser.userId);
+  const [upiModalTransfer, setUpiModalTransfer] = useState<SettlementTransfer | null>(null);
 
   const { analytics, settlement, members } = workspace;
   const focusedMember =
@@ -107,22 +112,64 @@ export default function SettlementTab({
 
   async function copySettlementSummary() {
     const lines = [
-      `${workspace.trip.name} — Minimal Settlement Plan`,
-      `Total Spend: ${analytics.totalSpendFormatted}`,
+      `*${workspace.trip.name}* (${workspace.trip.origin} → ${workspace.trip.destination})`,
+      `Dates: ${workspace.trip.startDate} to ${workspace.trip.endDate}`,
+      `Total Group Spend: ${analytics.totalSpendFormatted} (${analytics.averagePerMemberFormatted}/member)`,
       '',
+      '*Settlement Plan:*',
       ...(settlement.transfers.length === 0
-        ? ['All balances are already settled!']
-        : settlement.transfers.map(
-            (t) => `• ${t.fromName} pays ${t.toName}: ${t.formatted}`,
-          )),
+        ? ['All balances are settled!']
+        : settlement.transfers.map((t) => {
+            const upi = members.find((m) => m.userId === t.toUserId)?.upiId;
+            return `• ${t.fromName} → ${t.toName}: *${t.formatted}*${upi ? ` (UPI: ${upi})` : ''}`;
+          })),
     ];
     try {
       await navigator.clipboard.writeText(lines.join('\n'));
       setCopied(true);
+      onNotify?.('success', 'Copied WhatsApp-ready settlement summary!');
       setTimeout(() => setCopied(false), 2000);
     } catch {
       // Clipboard blocked in some browsers
     }
+  }
+
+  function exportSettlementCsv() {
+    const esc = (val: string | number) => `"${String(val).replace(/"/g, '""')}"`;
+    const rows: string[] = [];
+    rows.push(['Section', 'Date', 'Title / Payer', 'Category / Recipient', 'Amount', 'Details'].map(esc).join(','));
+    for (const e of workspace.expenses) {
+      rows.push(
+        ['Expense', e.occurredAt.slice(0, 10), e.title, e.category, e.amountFormatted, `Paid by ${e.paidByName} (${e.splitMode})`]
+          .map(esc)
+          .join(','),
+      );
+    }
+    for (const m of members) {
+      rows.push(
+        ['Member Net', '', m.displayName, m.role, m.netFormatted, `Paid ${m.paidFormatted} | Share ${m.consumedFormatted}`]
+          .map(esc)
+          .join(','),
+      );
+    }
+    for (const t of settlement.transfers) {
+      rows.push(
+        ['Settlement Transfer', '', t.fromName, t.toName, t.formatted, 'Minimum simplified transfer']
+          .map(esc)
+          .join(','),
+      );
+    }
+    const blob = new Blob([rows.join('\n')], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    const slug = workspace.trip.name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'tripsplit';
+    a.href = url;
+    a.download = `${slug}-settlement.csv`;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    URL.revokeObjectURL(url);
+    onNotify?.('success', 'Exported trip ledger & settlement CSV!');
   }
 
   // Build SVG Donut segments
@@ -343,10 +390,22 @@ export default function SettlementTab({
               {Math.max(0, members.length - 1)} minimum transfers · 5. Mark completed &amp; recalculate.
             </p>
           </div>
-          <button type="button" className="btn btn-sm" onClick={copySettlementSummary}>
-            {copied ? <CheckCircle2 size={14} color="#0f766e" /> : <Copy size={14} />}
-            {copied ? 'Copied!' : 'Copy Plan'}
-          </button>
+          <div className="row" style={{ gap: 6, flexWrap: 'wrap' }}>
+            <button type="button" className="btn btn-sm" onClick={copySettlementSummary}>
+              {copied ? <CheckCircle2 size={14} color="#0f766e" /> : <Copy size={14} />}
+              {copied ? 'Copied!' : 'Copy WhatsApp'}
+            </button>
+            <button type="button" className="btn btn-sm" onClick={exportSettlementCsv}>
+              <Download size={14} /> Export CSV
+            </button>
+            <button
+              type="button"
+              className="btn btn-sm"
+              onClick={() => typeof window !== 'undefined' && window.print()}
+            >
+              <Printer size={14} /> Print / PDF
+            </button>
+          </div>
         </div>
 
         {settlement.transfers.length === 0 ? (
@@ -440,25 +499,34 @@ export default function SettlementTab({
                       ) : (
                         <>
                           {isDebtorOrAdmin && (
-                            <button
-                              type="button"
-                              className="btn btn-sm btn-primary"
-                              disabled={busyKey === `pay-${t.fromUserId}-${t.toUserId}`}
-                              onClick={() =>
-                                void handleSettlementAction(
-                                  `pay-${t.fromUserId}-${t.toUserId}`,
-                                  {
-                                    action: 'mark_paid',
-                                    fromUserId: t.fromUserId,
-                                    toUserId: t.toUserId,
-                                    amountMinor: t.amountMinor,
-                                  },
-                                  `Marked ${t.formatted} to ${t.toName} as paid! Notification sent.`,
-                                )
-                              }
-                            >
-                              <CheckCircle2 size={14} /> Mark Completed
-                            </button>
+                            <>
+                              <button
+                                type="button"
+                                className="btn btn-sm"
+                                onClick={() => setUpiModalTransfer(t)}
+                              >
+                                <QrCode size={14} /> Pay via UPI / QR
+                              </button>
+                              <button
+                                type="button"
+                                className="btn btn-sm btn-primary"
+                                disabled={busyKey === `pay-${t.fromUserId}-${t.toUserId}`}
+                                onClick={() =>
+                                  void handleSettlementAction(
+                                    `pay-${t.fromUserId}-${t.toUserId}`,
+                                    {
+                                      action: 'mark_paid',
+                                      fromUserId: t.fromUserId,
+                                      toUserId: t.toUserId,
+                                      amountMinor: t.amountMinor,
+                                    },
+                                    `Marked ${t.formatted} to ${t.toName} as paid! Notification sent.`,
+                                  )
+                                }
+                              >
+                                <CheckCircle2 size={14} /> Mark Completed
+                              </button>
+                            </>
                           )}
                           {isCreditorOrAdmin && (
                             <button
@@ -840,6 +908,43 @@ export default function SettlementTab({
             </div>
           </section>
       </>
+      <UpiQrModal
+        open={Boolean(upiModalTransfer)}
+        tripName={workspace.trip.name}
+        payerName={upiModalTransfer?.fromName ?? ''}
+        recipientName={upiModalTransfer?.toName ?? ''}
+        recipientUpiId={
+          upiModalTransfer
+            ? members.find((m) => m.userId === upiModalTransfer.toUserId)?.upiId ?? null
+            : null
+        }
+        amountMajor={
+          upiModalTransfer
+            ? upiModalTransfer.amountMinor / Math.pow(10, workspace.decimals)
+            : 0
+        }
+        amountFormatted={upiModalTransfer?.formatted ?? ''}
+        currency={workspace.trip.baseCurrency}
+        busy={
+          upiModalTransfer
+            ? busyKey === `pay-${upiModalTransfer.fromUserId}-${upiModalTransfer.toUserId}`
+            : false
+        }
+        onMarkCompleted={() => {
+          if (!upiModalTransfer) return;
+          void handleSettlementAction(
+            `pay-${upiModalTransfer.fromUserId}-${upiModalTransfer.toUserId}`,
+            {
+              action: 'mark_paid',
+              fromUserId: upiModalTransfer.fromUserId,
+              toUserId: upiModalTransfer.toUserId,
+              amountMinor: upiModalTransfer.amountMinor,
+            },
+            `Marked ${upiModalTransfer.formatted} to ${upiModalTransfer.toName} as paid! Notification sent.`,
+          );
+        }}
+        onClose={() => setUpiModalTransfer(null)}
+      />
     </div>
   );
 }

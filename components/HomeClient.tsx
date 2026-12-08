@@ -27,6 +27,8 @@ import CreateTripWizardModal from './CreateTripWizardModal';
 import ExploreDestinationsView from './ExploreDestinationsView';
 import PreferenceSelector from './PreferenceSelector';
 import ThemeToggle from './ThemeToggle';
+import UserCalendarDashboard from './UserCalendarDashboard';
+import { compressImageToDataUrl } from './image-compress';
 import {
   CURRENCY_OPTIONS,
   EXPLORE_DESTINATIONS,
@@ -38,12 +40,14 @@ import type {
   PublicUser,
   TravelPreference,
   TripSummary,
+  UserCalendarEvent,
 } from './types';
 
 interface HomeClientProps {
   initialUser: PublicUser | null;
   initialTrips: TripSummary[];
   initialPendingClaims?: PendingInviteClaim[];
+  initialCalendarEvents?: UserCalendarEvent[];
   storageMode: 'postgres' | 'local';
   aiConfigured: boolean;
   allowDemoLogin: boolean;
@@ -137,6 +141,7 @@ export default function HomeClient({
   initialUser,
   initialTrips,
   initialPendingClaims = [],
+  initialCalendarEvents = [],
   storageMode,
   allowDemoLogin,
   googleOAuthEnabled = false,
@@ -145,6 +150,7 @@ export default function HomeClient({
   const [user, setUser] = useState<PublicUser | null>(initialUser);
   const [trips, setTrips] = useState<TripSummary[]>(initialTrips);
   const [pendingClaims, setPendingClaims] = useState<PendingInviteClaim[]>(initialPendingClaims);
+  const [calendarEvents, setCalendarEvents] = useState<UserCalendarEvent[]>(initialCalendarEvents);
 
   // Shell section & filters
   const [section, setSection] = useState<ShellSection>('home');
@@ -164,6 +170,7 @@ export default function HomeClient({
   const [profileName, setProfileName] = useState(initialUser?.name ?? '');
   const [profileCurrency, setProfileCurrency] = useState(initialUser?.preferredCurrency ?? 'INR');
   const [profileAvatarUrl, setProfileAvatarUrl] = useState(initialUser?.avatarUrl ?? '');
+  const [profileUpiId, setProfileUpiId] = useState(initialUser?.upiId ?? '');
   const [profileLanguage, setProfileLanguage] = useState('English (India)');
   const [defaultPrefs, setDefaultPrefs] = useState<TravelPreference[]>(['historical', 'food']);
   const [aiPersonalization, setAiPersonalization] = useState(true);
@@ -215,9 +222,11 @@ export default function HomeClient({
       const data = (await res.json()) as {
         trips: TripSummary[];
         pendingClaims?: PendingInviteClaim[];
+        calendarEvents?: UserCalendarEvent[];
       };
       setTrips(data.trips);
       setPendingClaims(data.pendingClaims ?? []);
+      setCalendarEvents(data.calendarEvents ?? []);
     }
   }
 
@@ -262,6 +271,7 @@ export default function HomeClient({
       setProfileName(data.user.name);
       setProfileCurrency(data.user.preferredCurrency ?? 'INR');
       setProfileAvatarUrl(data.user.avatarUrl ?? '');
+      setProfileUpiId(data.user.upiId ?? '');
       showToast('success', `Welcome aboard, ${data.user.name}!`);
       await refreshTripsAndClaims();
     } finally {
@@ -280,6 +290,7 @@ export default function HomeClient({
           name: profileName,
           preferredCurrency: profileCurrency,
           avatarUrl: profileAvatarUrl.trim() || null,
+          upiId: profileUpiId.trim() || null,
         }),
       });
       const data = (await res.json()) as { user?: PublicUser; error?: string };
@@ -294,18 +305,18 @@ export default function HomeClient({
     }
   }
 
-  function handleAvatarFileChange(e: React.ChangeEvent<HTMLInputElement>) {
+  async function handleAvatarFileChange(e: React.ChangeEvent<HTMLInputElement>) {
     const file = e.target.files?.[0];
     if (!file) return;
-    if (file.size > 240_000) {
-      showToast('error', 'Choose an image smaller than 240 KB.');
-      return;
+    try {
+      const compressed = await compressImageToDataUrl(file, 220_000, 640);
+      setProfileAvatarUrl(compressed);
+    } catch (err) {
+      showToast(
+        'error',
+        err instanceof Error ? err.message : 'Could not process profile photo.',
+      );
     }
-    const reader = new FileReader();
-    reader.onload = () => {
-      if (typeof reader.result === 'string') setProfileAvatarUrl(reader.result);
-    };
-    reader.readAsDataURL(file);
   }
 
   async function handleLogout() {
@@ -313,6 +324,7 @@ export default function HomeClient({
     setUser(null);
     setTrips([]);
     setPendingClaims([]);
+    setCalendarEvents([]);
     setSection('home');
     showToast('success', 'Signed out cleanly.');
   }
@@ -959,6 +971,9 @@ export default function HomeClient({
                 </section>
               )}
 
+              {/* Live Travel Calendar (All Trips, Flights, Trains, Stops & Day 1..N) */}
+              <UserCalendarDashboard events={calendarEvents} />
+
               {/* Recently Explored Destinations + Friendly Updates */}
               <div className="grid-2" style={{ alignItems: 'start' }}>
                 <section className="card stack" style={{ gap: 12 }}>
@@ -1378,11 +1393,19 @@ export default function HomeClient({
                     </select>
                   </div>
                   <div className="field">
-                    <label>Data Storage</label>
-                    <div className="card-subtle" style={{ fontSize: '0.82rem', padding: '9px 11px' }}>
-                      Mode: <strong className="mono">{storageMode}</strong> • Signed in as {user.email}
-                    </div>
+                    <label htmlFor="set-upi">UPI ID (for instant settlement QR)</label>
+                    <input
+                      id="set-upi"
+                      className="input"
+                      placeholder="e.g. yourname@okicici"
+                      value={profileUpiId}
+                      onChange={(e) => setProfileUpiId(e.target.value)}
+                    />
                   </div>
+                </div>
+
+                <div className="card-subtle" style={{ fontSize: '0.82rem', padding: '9px 11px' }}>
+                  Data Storage Mode: <strong className="mono">{storageMode}</strong> • Signed in as {user.email}
                 </div>
 
                 <PreferenceSelector

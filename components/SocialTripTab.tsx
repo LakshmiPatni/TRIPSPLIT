@@ -4,6 +4,7 @@ import React, { useState } from 'react';
 import { motion } from 'framer-motion';
 import { BookOpen, Camera, Heart, MapPin, MessageCircle, Send, Share2, X } from 'lucide-react';
 import { getDestinationPhoto } from './travel-photos';
+import { compressImageToDataUrl } from './image-compress';
 import type { WorkspaceDTO } from './types';
 
 interface SocialTripTabProps {
@@ -74,20 +75,18 @@ export default function SocialTripTab({
     }
   }
 
-  function handleFileUpload(e: React.ChangeEvent<HTMLInputElement>) {
+  async function handleFileUpload(e: React.ChangeEvent<HTMLInputElement>) {
     const file = e.target.files?.[0];
     if (!file) return;
-    if (file.size > 350_000) {
-      onNotify('error', 'Choose an image under 350 KB or paste an image URL.');
-      return;
+    try {
+      const compressed = await compressImageToDataUrl(file, 350_000, 1280);
+      setImageUrl(compressed);
+    } catch (err) {
+      onNotify(
+        'error',
+        err instanceof Error ? err.message : 'Could not process selected photo.',
+      );
     }
-    const reader = new FileReader();
-    reader.onload = () => {
-      if (typeof reader.result === 'string') {
-        setImageUrl(reader.result);
-      }
-    };
-    reader.readAsDataURL(file);
   }
 
   async function handleSendMessage(e: React.FormEvent) {

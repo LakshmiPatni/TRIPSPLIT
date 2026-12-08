@@ -26,6 +26,7 @@ import {
   type SplitMode,
 } from '../src/domain/types';
 import { formatMinor, parseMoneyToMinor } from '../src/domain/money';
+import { compressImageToDataUrl } from './image-compress';
 import { formatLoggedDateTime } from './travel-photos';
 import type {
   WorkspaceDTO,
@@ -120,8 +121,33 @@ export default function ExpensesBalancesTab({
   const [exactInputs, setExactInputs] = useState<Record<string, string>>({});
   const [description, setDescription] = useState('');
   const [receiptUrl, setReceiptUrl] = useState('');
+  const [billPasteText, setBillPasteText] = useState('');
   const [stopId, setStopId] = useState('');
   const [isRecurringOrFixed, setIsRecurringOrFixed] = useState(false);
+
+  function parseSmartBillText(rawText: string) {
+    const text = rawText.trim();
+    if (!text) return;
+    const amtMatch = /(?:₹|rs\.?|inr|\$|€|£)?\s*(\d+(?:,\d{3})*(?:\.\d{1,2})?)/i.exec(text);
+    if (amtMatch) {
+      setAmount(amtMatch[1].replace(/,/g, ''));
+    }
+    const lower = text.toLowerCase();
+    if (/\b(hotel|resort|haveli|hostel|stay|room|airbnb|oyo)\b/.test(lower)) setCategory('stay');
+    else if (/\b(cab|uber|ola|rapido|auto|train|irctc|bus|redbus|indigo|flight|fuel|petrol|toll)\b/.test(lower)) setCategory('transport');
+    else if (/\b(dinner|lunch|breakfast|chai|cafe|swiggy|zomato|food|thali|restaurant|meal)\b/.test(lower)) setCategory('food');
+    else if (/\b(ticket|fort|museum|boat|safari|park|entry|palace)\b/.test(lower)) setCategory('activities');
+    else if (/\b(shop|market|bazaar|souvenir|mall)\b/.test(lower)) setCategory('shopping');
+
+    const cleanedTitle = text
+      .replace(/(?:paid|sent|debited|spent|upi|via|rs\.?|inr|₹|\$|€|£|\d+(?:,\d{3})*(?:\.\d{1,2})?)/gi, ' ')
+      .replace(/\s+/g, ' ')
+      .trim()
+      .slice(0, 65);
+    if (cleanedTitle.length >= 3) {
+      setTitle(cleanedTitle.replace(/^(at|for|to|on)\s+/i, ''));
+    }
+  }
 
   function suggestEligibleForDate(isoDateTime: string): string[] {
     return workspace.members
@@ -146,6 +172,7 @@ export default function ExpensesBalancesTab({
     setExactInputs(Object.fromEntries(workspace.members.map((m) => [m.userId, '0'])));
     setDescription('');
     setReceiptUrl('');
+    setBillPasteText('');
     setStopId(workspace.stops[0]?.id ?? '');
     setIsRecurringOrFixed(false);
     setModalOpen(true);
@@ -193,18 +220,17 @@ export default function ExpensesBalancesTab({
     setModalOpen(true);
   }
 
-  function handleReceiptUpload(e: React.ChangeEvent<HTMLInputElement>) {
+  async function handleReceiptUpload(e: React.ChangeEvent<HTMLInputElement>) {
     const file = e.target.files?.[0];
     if (!file) return;
-    if (file.size > 240_000) {
-      setModalError('Receipt attachment must be under 240 KB.');
-      return;
+    try {
+      const compressed = await compressImageToDataUrl(file, 260_000, 1280);
+      setReceiptUrl(compressed);
+    } catch (err) {
+      setModalError(
+        err instanceof Error ? err.message : 'Receipt image compression failed.',
+      );
     }
-    const reader = new FileReader();
-    reader.onload = () => {
-      if (typeof reader.result === 'string') setReceiptUrl(reader.result);
-    };
-    reader.readAsDataURL(file);
   }
 
   const exactDiffText = useMemo(() => {
@@ -1047,6 +1073,42 @@ export default function ExpensesBalancesTab({
             )}
 
             <form onSubmit={handleSubmitExpense} className="stack">
+              {!editingExpense && (
+                <div
+                  className="card-subtle stack"
+                  style={{
+                    gap: 6,
+                    background: 'var(--lavender)',
+                    borderColor: 'var(--primary-border)',
+                    padding: '9px 11px',
+                  }}
+                >
+                  <label htmlFor="exp-smart-paste" style={{ fontSize: '0.78rem', fontWeight: 700, color: 'var(--primary)' }}>
+                    Smart Bill / UPI SMS Pre-Fill (Optional)
+                  </label>
+                  <div className="row" style={{ gap: 6 }}>
+                    <input
+                      id="exp-smart-paste"
+                      className="input"
+                      style={{ flex: 1, fontSize: '0.82rem', background: 'var(--surface)' }}
+                      placeholder="Paste SMS or note: e.g. Paid Rs 1,450 for Indigo flight tickets"
+                      value={billPasteText}
+                      onChange={(e) => {
+                        setBillPasteText(e.target.value);
+                        parseSmartBillText(e.target.value);
+                      }}
+                    />
+                    <button
+                      type="button"
+                      className="btn btn-sm"
+                      onClick={() => parseSmartBillText(billPasteText)}
+                    >
+                      Auto-Fill
+                    </button>
+                  </div>
+                </div>
+              )}
+
               <div className="field">
                 <label htmlFor="exp-title">Expense Title</label>
                 <input

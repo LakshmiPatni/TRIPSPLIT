@@ -21,6 +21,7 @@ export interface PublicUser {
   name: string;
   email: string;
   avatarUrl?: string | null;
+  upiId?: string | null;
   preferredCurrency?: string;
   authProvider?: 'email' | 'google' | 'guest' | 'demo';
   isDemo?: boolean;
@@ -37,6 +38,28 @@ export interface PendingInviteClaim {
   displayName: string;
   isGuest: boolean;
   invitedEmail: string | null;
+}
+
+export interface UserCalendarEvent {
+  id: string;
+  date: string; // YYYY-MM-DD
+  tripId: string;
+  tripName: string;
+  tripStatus: TripStatus;
+  dayNumber: number;
+  kind:
+    | 'flight'
+    | 'train'
+    | 'bus'
+    | 'car/cab'
+    | 'bike/two-wheeler'
+    | 'walking'
+    | 'stop'
+    | 'trip_start'
+    | 'trip_end';
+  title: string;
+  subtitle: string;
+  timeLabel: string;
 }
 
 export interface TripSummary {
@@ -62,6 +85,7 @@ export interface WorkspaceMember {
   displayName: string;
   email: string;
   avatarUrl?: string | null;
+  upiId?: string | null;
   role: MemberRole;
   status?: 'invited' | 'active' | 'left';
   isGuest?: boolean;

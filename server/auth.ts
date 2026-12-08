@@ -33,6 +33,17 @@ export function validateAvatarUrl(raw: unknown): string | null {
   throw new Error('Profile picture must be an HTTPS image URL or PNG/JPEG/WebP upload');
 }
 
+export function validateUpiId(raw: unknown): string | null {
+  if (raw === null || raw === undefined || raw === '') return null;
+  if (typeof raw !== 'string') return null;
+  const trimmed = raw.trim().toLowerCase();
+  if (!trimmed) return null;
+  if (!/^[a-z0-9._-]{2,64}@[a-z0-9]{2,32}$/.test(trimmed)) {
+    throw new Error('UPI ID must look like name@bank (e.g. aman@okicici)');
+  }
+  return trimmed;
+}
+
 export function generateSixDigitJoinCode(existingCodes: Set<string> = new Set()): string {
   for (let i = 0; i < 20; i++) {
     const code = String(randomInt(100000, 1000000));
@@ -245,6 +256,7 @@ export function toPublicUser(user: UserRow): {
   name: string;
   email: string;
   avatarUrl: string | null;
+  upiId: string | null;
   preferredCurrency: string;
   authProvider: AuthProvider;
   isDemo: boolean;
@@ -254,6 +266,7 @@ export function toPublicUser(user: UserRow): {
     name: user.name,
     email: user.email,
     avatarUrl: user.avatar_url ?? null,
+    upiId: user.upi_id ?? null,
     preferredCurrency: normalizePreferredCurrency(user.preferred_currency),
     authProvider: user.auth_provider ?? (user.is_demo ? 'demo' : 'email'),
     isDemo: user.is_demo,

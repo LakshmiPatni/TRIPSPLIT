@@ -62,6 +62,7 @@ export interface UserRow {
   email: string;
   password_hash: string | null;
   avatar_url?: string | null;
+  upi_id?: string | null;
   preferred_currency?: string;
   auth_provider?: AuthProvider;
   is_demo: boolean;
@@ -103,6 +104,7 @@ export interface TripMemberRow {
   display_name: string;
   email?: string;
   avatar_url?: string | null;
+  upi_id?: string | null;
   role: MemberRole;
   status?: MemberActivityStatus;
   is_guest?: boolean;

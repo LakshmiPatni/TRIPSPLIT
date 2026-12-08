@@ -18,13 +18,15 @@ import {
   Wallet,
   X,
 } from 'lucide-react';
+import { compressImageToDataUrl } from './image-compress';
 import { formatLoggedDateTime, getDestinationPhoto } from './travel-photos';
+import { formatMinor } from '../src/domain/money';
 import type { WorkspaceDTO } from './types';
 
 interface OverviewHealthTabProps {
   workspace: WorkspaceDTO;
   onWorkspaceUpdate: (next: WorkspaceDTO) => void;
-  onNavigateTab: (tab: 'expenses' | 'route' | 'social' | 'guide' | 'members' | 'settlement') => void;
+  onNavigateTab: (tab: 'calendar' | 'expenses' | 'route' | 'social' | 'guide' | 'members' | 'settlement') => void;
   onNotify: (kind: 'error' | 'success', text: string) => void;
 }
 
@@ -69,18 +71,34 @@ export default function OverviewHealthTab({
       ? Math.min(100, Math.round((analytics.totalSpendMinor / overview.estimatedBudgetMinor) * 100))
       : 0;
 
-  function handleCoverUpload(e: React.ChangeEvent<HTMLInputElement>) {
+  // Compute daily burn rate & remaining daily runway
+  const startDayMs = new Date(`${trip.startDate}T00:00:00Z`).getTime();
+  const todayUtcMs = new Date(`${new Date().toISOString().slice(0, 10)}T00:00:00Z`).getTime();
+  const elapsedDays = Number.isNaN(startDayMs)
+    ? 1
+    : Math.max(1, Math.min(overview.dayCount, Math.floor((todayUtcMs - startDayMs) / 86_400_000) + 1));
+  const remainingDays = Math.max(1, overview.dayCount - elapsedDays + 1);
+  const dailySpendMinor = Math.round(analytics.totalSpendMinor / elapsedDays);
+  const dailySpendFormatted = formatMinor(dailySpendMinor, trip.baseCurrency, workspace.decimals);
+  const runwayMinor =
+    overview.estimatedBudgetMinor !== null
+      ? Math.max(0, Math.round((overview.estimatedBudgetMinor - analytics.totalSpendMinor) / remainingDays))
+      : null;
+  const runwayFormatted =
+    runwayMinor !== null ? formatMinor(runwayMinor, trip.baseCurrency, workspace.decimals) : null;
+
+  async function handleCoverUpload(e: React.ChangeEvent<HTMLInputElement>) {
     const file = e.target.files?.[0];
     if (!file) return;
-    if (file.size > 240_000) {
-      onNotify('error', 'Cover photo must be under 240 KB.');
-      return;
+    try {
+      const compressed = await compressImageToDataUrl(file, 260_000, 1280);
+      setCoverInput(compressed);
+    } catch (err) {
+      onNotify(
+        'error',
+        err instanceof Error ? err.message : 'Cover photo compression failed.',
+      );
     }
-    const reader = new FileReader();
-    reader.onload = () => {
-      if (typeof reader.result === 'string') setCoverInput(reader.result);
-    };
-    reader.readAsDataURL(file);
   }
 
   async function handleSaveDetails(e: React.FormEvent) {
@@ -232,10 +250,10 @@ export default function OverviewHealthTab({
           <Sparkles size={17} color="var(--primary)" />
           <div style={{ fontSize: '0.86rem', fontWeight: 600 }}>
             {overview.estimatedBudgetMinor === null
-              ? 'All group spending stays neatly organized in the background.'
+              ? `Daily average: ${dailySpendFormatted}/day across ${overview.dayCount} trip days.`
               : overview.isOverBudget
-                ? `Heads up — spending passed your planned budget by ${overview.budgetRemainingFormatted}.`
-                : `At this pace, you'll stay comfortably within your ${overview.estimatedBudgetFormatted} budget.`}
+                ? `Passed budget by ${overview.budgetRemainingFormatted} (${dailySpendFormatted}/day pace).`
+                : `Pace: ${dailySpendFormatted}/day · ${runwayFormatted}/day left for remaining ${remainingDays} day(s).`}
           </div>
         </div>
         <div
@@ -255,9 +273,9 @@ export default function OverviewHealthTab({
             type="button"
             className="btn btn-sm"
             style={{ background: 'var(--surface)' }}
-            onClick={() => onNavigateTab('guide')}
+            onClick={() => onNavigateTab('calendar')}
           >
-            Open Guide →
+            Day Calendar →
           </button>
         </div>
       </div>

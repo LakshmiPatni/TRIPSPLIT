@@ -455,6 +455,7 @@ class LocalRelationalRepository implements TripSplitDatabase {
             ...m,
             email: m.invited_email || u?.email || '',
             avatar_url: u?.avatar_url ?? null,
+            upi_id: u?.upi_id ?? null,
             status: resolveMemberStatus(m),
           };
         }),
@@ -1255,6 +1256,7 @@ CREATE TABLE IF NOT EXISTS users (
   email TEXT NOT NULL UNIQUE,
   password_hash TEXT,
   avatar_url TEXT,
+  upi_id TEXT,
   preferred_currency TEXT NOT NULL DEFAULT 'INR',
   auth_provider TEXT NOT NULL DEFAULT 'email',
   is_demo BOOLEAN NOT NULL DEFAULT FALSE,
@@ -1263,6 +1265,7 @@ CREATE TABLE IF NOT EXISTS users (
 );
 
 ALTER TABLE users ADD COLUMN IF NOT EXISTS avatar_url TEXT;
+ALTER TABLE users ADD COLUMN IF NOT EXISTS upi_id TEXT;
 ALTER TABLE users ADD COLUMN IF NOT EXISTS preferred_currency TEXT NOT NULL DEFAULT 'INR';
 ALTER TABLE users ADD COLUMN IF NOT EXISTS auth_provider TEXT NOT NULL DEFAULT 'email';
 ALTER TABLE users ADD COLUMN IF NOT EXISTS is_guest BOOLEAN NOT NULL DEFAULT FALSE;
@@ -1553,6 +1556,7 @@ class PostgresRepository implements TripSplitDatabase {
       email: String(row.email),
       password_hash: row.password_hash ? String(row.password_hash) : null,
       avatar_url: row.avatar_url ? String(row.avatar_url) : null,
+      upi_id: row.upi_id ? String(row.upi_id) : null,
       preferred_currency: row.preferred_currency ? String(row.preferred_currency) : 'INR',
       auth_provider: (row.auth_provider ? String(row.auth_provider) : row.is_demo ? 'demo' : 'email') as AuthProvider,
       is_demo: Boolean(row.is_demo),
@@ -1609,6 +1613,7 @@ class PostgresRepository implements TripSplitDatabase {
           ? String(row.email)
           : undefined,
       avatar_url: row.avatar_url ? String(row.avatar_url) : null,
+      upi_id: row.upi_id ? String(row.upi_id) : null,
       role: String(row.role) as TripMemberRow['role'],
       status,
       is_guest: Boolean(row.is_guest),
@@ -1715,16 +1720,18 @@ class PostgresRepository implements TripSplitDatabase {
       ...user,
       email: user.email.toLowerCase(),
       avatar_url: user.avatar_url ?? null,
+      upi_id: user.upi_id ?? null,
       preferred_currency: user.preferred_currency ?? 'INR',
       auth_provider: user.auth_provider ?? (user.is_demo ? 'demo' : 'email'),
       is_guest: Boolean(user.is_guest),
     };
     const res = await this.pool.query(
-      `INSERT INTO users (id, name, email, password_hash, avatar_url, preferred_currency, auth_provider, is_demo, is_guest, created_at)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+      `INSERT INTO users (id, name, email, password_hash, avatar_url, upi_id, preferred_currency, auth_provider, is_demo, is_guest, created_at)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
        ON CONFLICT (id) DO UPDATE SET
          name = EXCLUDED.name,
          avatar_url = EXCLUDED.avatar_url,
+         upi_id = EXCLUDED.upi_id,
          preferred_currency = EXCLUDED.preferred_currency,
          auth_provider = EXCLUDED.auth_provider,
          is_guest = EXCLUDED.is_guest,
@@ -1736,6 +1743,7 @@ class PostgresRepository implements TripSplitDatabase {
         norm.email,
         norm.password_hash,
         norm.avatar_url,
+        norm.upi_id,
         norm.preferred_currency,
         norm.auth_provider,
         norm.is_demo,
@@ -1827,7 +1835,7 @@ class PostgresRepository implements TripSplitDatabase {
         collabRes,
       ] = await Promise.all([
         this.pool.query(
-          `SELECT tm.*, u.email AS email, u.avatar_url AS avatar_url
+          `SELECT tm.*, u.email AS email, u.avatar_url AS avatar_url, u.upi_id AS upi_id
            FROM trip_members tm
            LEFT JOIN users u ON u.id = tm.user_id
            WHERE tm.trip_id = $1

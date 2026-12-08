@@ -31,12 +31,147 @@ import {
   rowToDomainTrip,
   type ExpenseRow,
   type ExpenseSplitRow,
+  type RouteSegmentRow,
   type SettlementPaymentRow,
+  type StopRow,
   type TripBundle,
   type TripMemberRow,
   type TripNotificationRow,
   type TripRow,
 } from './schema';
+import type { UserCalendarEvent } from '../components/types';
+
+function toIstDateKey(iso: string): string {
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return '';
+  return d.toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' });
+}
+
+function formatIstTimeLabel(iso: string | null): string {
+  if (!iso) return 'All Day';
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return 'All Day';
+  return d.toLocaleTimeString('en-IN', {
+    timeZone: 'Asia/Kolkata',
+    hour: '2-digit',
+    minute: '2-digit',
+  });
+}
+
+function dayNumForDate(startDate: string, targetDate: string): number {
+  const s = new Date(`${startDate}T00:00:00Z`).getTime();
+  const t = new Date(`${targetDate}T00:00:00Z`).getTime();
+  if (Number.isNaN(s) || Number.isNaN(t)) return 1;
+  return Math.max(1, Math.floor((t - s) / 86_400_000) + 1);
+}
+
+function addDaysDateStr(startDate: string, offsetDays: number): string {
+  const base = new Date(`${startDate}T00:00:00Z`);
+  if (Number.isNaN(base.getTime())) return startDate;
+  base.setUTCDate(base.getUTCDate() + offsetDays);
+  return base.toISOString().slice(0, 10);
+}
+
+/**
+ * Generates chronological calendar events (Day 1..N, stops, and scheduled transport legs)
+ * for a trip so both the user dashboard calendar and workspace calendar stay in sync.
+ */
+export function buildTripCalendarEvents(
+  trip: Pick<TripRow, 'id' | 'name' | 'origin' | 'destination' | 'start_date' | 'end_date' | 'status' | 'base_currency'>,
+  stops: StopRow[],
+  segments: RouteSegmentRow[],
+): UserCalendarEvent[] {
+  const sortedStops = [...stops].sort((a, b) => a.position - b.position);
+  const stopById = new Map(sortedStops.map((s) => [s.id, s] as const));
+  const startMs = new Date(`${trip.start_date}T00:00:00Z`).getTime();
+  const endMs = new Date(`${trip.end_date}T00:00:00Z`).getTime();
+  const totalDays =
+    !Number.isNaN(startMs) && !Number.isNaN(endMs)
+      ? Math.max(1, Math.round((endMs - startMs) / 86_400_000) + 1)
+      : 1;
+
+  const events: UserCalendarEvent[] = [];
+  const inferredDateByStopId = new Map<string, string>();
+
+  sortedStops.forEach((s, idx) => {
+    const arrDate = s.planned_arrival ? toIstDateKey(s.planned_arrival) : '';
+    const depDate = s.planned_departure ? toIstDateKey(s.planned_departure) : '';
+    const fallbackOffset =
+      sortedStops.length <= 1
+        ? 0
+        : Math.round((idx / (sortedStops.length - 1)) * Math.max(0, totalDays - 1));
+    const dateKey = arrDate || depDate || addDaysDateStr(trip.start_date, fallbackOffset);
+    inferredDateByStopId.set(s.id, dateKey);
+
+    const stayH =
+      s.stay_minutes > 0
+        ? `${Math.round((s.stay_minutes / 60) * 10) / 10}h stay`
+        : 'Transit stop';
+    events.push({
+      id: `cal-stop-${s.id}`,
+      date: dateKey,
+      tripId: trip.id,
+      tripName: trip.name,
+      tripStatus: trip.status,
+      dayNumber: dayNumForDate(trip.start_date, dateKey),
+      kind: 'stop',
+      title:
+        idx === 0
+          ? `Depart ${s.name}`
+          : idx === sortedStops.length - 1
+            ? `Arrive ${s.name}`
+            : `Stop: ${s.name}`,
+      subtitle: `${stayH}${s.notes ? ` · ${s.notes}` : ''}`,
+      timeLabel: formatIstTimeLabel(s.planned_arrival ?? s.planned_departure),
+    });
+  });
+
+  for (const seg of [...segments].sort((a, b) => a.position - b.position)) {
+    const fromStop = stopById.get(seg.from_stop_id);
+    const toStop = stopById.get(seg.to_stop_id);
+    if (!fromStop || !toStop) continue;
+    const depIso = fromStop.planned_departure ?? toStop.planned_arrival;
+    const dateKey =
+      (depIso ? toIstDateKey(depIso) : '') ||
+      inferredDateByStopId.get(fromStop.id) ||
+      trip.start_date;
+
+    const modeTitle =
+      seg.travel_mode === 'flight'
+        ? 'Flight'
+        : seg.travel_mode === 'train'
+          ? 'Train'
+          : seg.travel_mode === 'bus'
+            ? 'Bus'
+            : seg.travel_mode === 'bike/two-wheeler'
+              ? 'Bike'
+              : seg.travel_mode === 'walking'
+                ? 'Walk'
+                : 'Cab / Car';
+
+    const distStr = seg.distance_km ? `${seg.distance_km} km` : 'Route leg';
+    const timeStr = seg.travel_minutes
+      ? `${Math.floor(seg.travel_minutes / 60)}h ${seg.travel_minutes % 60}m`
+      : '';
+
+    events.push({
+      id: `cal-seg-${seg.id}`,
+      date: dateKey,
+      tripId: trip.id,
+      tripName: trip.name,
+      tripStatus: trip.status,
+      dayNumber: dayNumForDate(trip.start_date, dateKey),
+      kind: seg.travel_mode,
+      title: `${modeTitle}: ${fromStop.name} → ${toStop.name}`,
+      subtitle: [distStr, timeStr].filter(Boolean).join(' · '),
+      timeLabel: formatIstTimeLabel(fromStop.planned_departure ?? toStop.planned_arrival),
+    });
+  }
+
+  return events.sort(
+    (a, b) => a.date.localeCompare(b.date) || a.timeLabel.localeCompare(b.timeLabel),
+  );
+}
 
 /**
  * Shared validator for multi-payer expense contributions.
@@ -652,6 +787,7 @@ export function buildTripWorkspaceDTO(
         displayName: m.displayName,
         email: row?.email ?? '',
         avatarUrl: row?.avatar_url ?? null,
+        upiId: row?.upi_id ?? null,
         role: m.role,
         status,
         isGuest: Boolean(row?.is_guest),

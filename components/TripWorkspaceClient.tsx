@@ -7,6 +7,7 @@ import { AnimatePresence, motion } from 'framer-motion';
 import {
   ArrowLeft,
   Bell,
+  CalendarDays,
   Camera,
   Check,
   Compass,
@@ -24,6 +25,7 @@ import {
 } from 'lucide-react';
 import AiCopilotDrawer, { type CopilotAutoTrigger } from './AiCopilotDrawer';
 import AiStopGuideTab from './AiStopGuideTab';
+import CalendarScheduleTab from './CalendarScheduleTab';
 import ClientOnly from './ClientOnly';
 import ExpensesBalancesTab from './ExpensesBalancesTab';
 import MembersRolesTab from './MembersRolesTab';
@@ -40,7 +42,7 @@ interface TripWorkspaceClientProps {
   initialWorkspace: WorkspaceDTO;
 }
 
-type TabKey = 'overview' | 'expenses' | 'route' | 'social' | 'guide' | 'members' | 'settlement';
+type TabKey = 'overview' | 'calendar' | 'expenses' | 'route' | 'social' | 'guide' | 'members' | 'settlement';
 
 const DEMO_PERSONAS = [
   { id: 'demo-user-aman', label: 'Aman' },
@@ -71,6 +73,7 @@ export default function TripWorkspaceClient({ initialWorkspace }: TripWorkspaceC
   const [markingRead, setMarkingRead] = useState(false);
   const [resolvingApprovalId, setResolvingApprovalId] = useState<string | null>(null);
   const [copilotTrigger, setCopilotTrigger] = useState<CopilotAutoTrigger | null>(null);
+  const [copilotDockOpen, setCopilotDockOpen] = useState(true);
   const newTripTriggeredRef = useRef<string | null>(null);
 
   // Persona switcher & toast
@@ -114,6 +117,7 @@ export default function TripWorkspaceClient({ initialWorkspace }: TripWorkspaceC
       const qTab = new URLSearchParams(window.location.search).get('tab');
       if (
         qTab === 'overview' ||
+        qTab === 'calendar' ||
         qTab === 'expenses' ||
         qTab === 'route' ||
         qTab === 'social' ||
@@ -534,6 +538,14 @@ export default function TripWorkspaceClient({ initialWorkspace }: TripWorkspaceC
             )}
             <button
               type="button"
+              className={`btn btn-sm ${copilotDockOpen ? 'btn-primary' : ''}`}
+              onClick={() => setCopilotDockOpen((v) => !v)}
+              title="Toggle live TripMate AI side-by-side companion"
+            >
+              <Sparkles size={14} /> AI Companion
+            </button>
+            <button
+              type="button"
               className="btn btn-sm"
               onClick={handleHeaderCopyInvite}
               disabled={rotatingInvite}
@@ -612,7 +624,8 @@ export default function TripWorkspaceClient({ initialWorkspace }: TripWorkspaceC
         </div>
       </header>
 
-      <main className="container workspace-main">
+      <main className="container workspace-wide workspace-main">
+        <div className={`workspace-dock-layout ${copilotDockOpen ? 'dock-open' : ''}`}>
         <div className="stack" style={{ gap: 16 }}>
           {/* Instagram-style Stop Stories Ring Bar */}
           <StopStoriesBar workspace={workspace} />
@@ -625,6 +638,13 @@ export default function TripWorkspaceClient({ initialWorkspace }: TripWorkspaceC
               onClick={() => setActiveTab('overview')}
             >
               <Compass size={16} /> Overview
+            </button>
+            <button
+              type="button"
+              className={`tab-btn ${activeTab === 'calendar' ? 'active' : ''}`}
+              onClick={() => setActiveTab('calendar')}
+            >
+              <CalendarDays size={16} /> Calendar
             </button>
             <button
               type="button"
@@ -685,6 +705,18 @@ export default function TripWorkspaceClient({ initialWorkspace }: TripWorkspaceC
                   onWorkspaceUpdate={setWorkspace}
                   onNavigateTab={(tab) => setActiveTab(tab)}
                   onNotify={notify}
+                />
+              )}
+              {activeTab === 'calendar' && (
+                <CalendarScheduleTab
+                  workspace={workspace}
+                  onAskTripMate={(prompt, badge) =>
+                    setCopilotTrigger({
+                      id: `cal-${Date.now()}`,
+                      badge: badge ?? 'Day Schedule',
+                      prompt,
+                    })
+                  }
                 />
               )}
               {activeTab === 'expenses' && (
@@ -750,6 +782,18 @@ export default function TripWorkspaceClient({ initialWorkspace }: TripWorkspaceC
             </motion.div>
           </AnimatePresence>
         </div>
+
+        {/* Live Docked / Responsive TripMate AI Companion */}
+        <AiCopilotDrawer
+          workspace={workspace}
+          activeTab={activeTab}
+          dockOpen={copilotDockOpen}
+          onDockOpenChange={setCopilotDockOpen}
+          autoTrigger={copilotTrigger}
+          onWorkspaceUpdate={setWorkspace}
+          onNotify={notify}
+        />
+        </div>
       </main>
 
       {/* Mobile Bottom Navigation Bar */}
@@ -759,8 +803,16 @@ export default function TripWorkspaceClient({ initialWorkspace }: TripWorkspaceC
           className={`tab-mobile-btn ${activeTab === 'overview' ? 'active' : ''}`}
           onClick={() => setActiveTab('overview')}
         >
-          <Compass size={17} />
+          <Compass size={16} />
           <span>Home</span>
+        </button>
+        <button
+          type="button"
+          className={`tab-mobile-btn ${activeTab === 'calendar' ? 'active' : ''}`}
+          onClick={() => setActiveTab('calendar')}
+        >
+          <CalendarDays size={16} />
+          <span>Cal</span>
         </button>
         <button
           type="button"
@@ -812,13 +864,7 @@ export default function TripWorkspaceClient({ initialWorkspace }: TripWorkspaceC
         </button>
       </nav>
 
-      {/* Floating Hand-in-Hand TripMate AI Copilot */}
-      <AiCopilotDrawer
-        workspace={workspace}
-        autoTrigger={copilotTrigger}
-        onWorkspaceUpdate={setWorkspace}
-        onNotify={notify}
-      />
+      {/* Mobile Floating TripMate Trigger handled inside AiCopilotDrawer */}
 
       {/* Central Notification & Activity Centre (ONLY when trip is OPEN/live) */}
       {notifOpen && !isClosed && (

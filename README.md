@@ -83,12 +83,20 @@ All extra features listed below are live and interactive in the application:
 6. **Central Notification Centre, Budget Threshold Alerts & Real-Time Date Activity Log (`components/TripWorkspaceClient.tsx`):**
    - Read/unread notifications triggered automatically for new/edited/deleted expenses, joins/leaves, route updates, settlement requests/confirmations, and automatic **75% / 90% / 100% Budget Alerts** (`checkAndEmitBudgetAlert`).
    - Chronological activity feed timestamped with trip day, weekday, calendar date, and real-time clock (`Day N · Weekday, Date, Time`).
-7. **TripMate Context-Aware 4-Domain AI Copilot & Stop Concierge (`server/tripmate.ts`, `components/AiCopilotDrawer.tsx`):**
-   - Context-aware orchestrator spanning **Trip**, **Finance**, **Group**, and **Travel** domains—reads live itinerary stops, member preferences (`Adventure`, `Nature`, `Historical`, `Shopping`, `Food`, `Nightlife`, `Relaxation`, `Budget-friendly`), expenses, and budget.
-   - Suggests nearby attractions, route order improvements, restaurants, and budget optimizations—plus **Natural-Language Trip Management** protected by an explicit user **Confirmation Gate** before executing any route/expense/member mutation.
-   - **Strict AI Guardrail:** Money calculations and settlements never use LLM output; when `GEMINI_API_KEY` is omitted or rate-limited, curated offline recommendations keep working seamlessly.
-8. **Social Scrapbook, Group Chat, Polls, Packing Checklist & Explore View:**
-   - Polaroid photo memories with emoji reactions (`components/SocialTripTab.tsx`), printable/PDF Trip Recap Card, group polls & shared packing checklist (`components/GroupPollsChecklist.tsx`), curated Explore Destinations shelf (`components/ExploreDestinationsView.tsx`), 5-step Trip Creation Wizard (`components/CreateTripWizardModal.tsx`), and Light/Dark warm editorial theme.
+7. **TripMate Context-Aware Docked AI Companion & Stop Concierge (`server/tripmate.ts`, `components/AiCopilotDrawer.tsx`):**
+   - **Live Side-by-Side Companion:** Docks persistently alongside the workspace tabs on desktop (`>= 1180px`) with tab-contextual actions as you switch between Overview, Calendar, Route, Expenses, and Settlement (plus responsive mobile drawer).
+   - Automatically jumps in when an Admin creates a trip or switches transport modes to give **best tiered fare comparisons** (`train`, `bus`, `car/cab`, `flight`, `bike/two-wheeler`, `walking`) and **best route ideas**.
+   - **Natural-Language Trip Management** protected by an explicit user **Confirmation Gate** before executing any route/expense/member mutation, with strict non-LLM financial math guarantees and curated offline fallback.
+8. **Live User Dashboard Calendar & Day-by-Day Workspace Timeline (`components/UserCalendarDashboard.tsx`, `components/CalendarScheduleTab.tsx`):**
+   - Personal interactive monthly **Travel Calendar** on every signed-in user's Home Dashboard mapping flights, trains, cabs, and stops across all active trips.
+   - Dedicated **Calendar** tab inside each trip showing **Day 1..Day N** chronological cards, transit details, expenses, 1-click **"Plan Day with AI"**, and standard **`.ICS` Calendar Export**.
+9. **UPI QR Pay, WhatsApp Summary, CSV Ledger & Printable PDF Report (`components/SettlementTab.tsx`, `components/UpiQrModal.tsx`):**
+   - Save optional UPI IDs (`name@bank`) in Profile Settings, generate scannable **UPI Payment QR codes** & deep links (`upi://pay?...`) right beside **Mark Completed**, copy WhatsApp-ready settlement plans, download full **CSV ledgers**, or print PDF reports.
+10. **Daily Budget Runway, Smart Bill Pre-Fill & Compressed Photo Uploads (`components/OverviewHealthTab.tsx`, `components/ExpensesBalancesTab.tsx`, `components/SocialTripTab.tsx`):**
+    - Live daily spend pace and remaining daily allowance runway on Overview.
+    - Client-side canvas compression for large mobile receipts, cover photos, and Polaroid trip memories, plus **Smart Bill / UPI SMS Text Pre-Fill** in Add Expense.
+11. **Server-Synced Polls, Checklists, Group Chat, Explore & Wizard (`components/GroupPollsChecklist.tsx`, `app/api/trips/[tripId]/collab/route.ts`):**
+    - Multi-user live-synced visual voting polls, shared packing checklists, group announcements, real-time group chat, Explore Destinations shelf, 5-step Trip Creation Wizard, and Light/Dark warm editorial theme.
 
 ---
 

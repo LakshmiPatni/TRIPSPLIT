@@ -16,7 +16,7 @@ import {
 } from '@/server/auth';
 import { getDb } from '@/server/db';
 import { geocodeStopName } from '@/server/geocode';
-import { currencyDecimals } from '@/server/trip-service';
+import { buildTripCalendarEvents, currencyDecimals } from '@/server/trip-service';
 import { parseTravelPreferences, type StopRow, type TripMemberRow, type TripRow } from '@/server/schema';
 
 export async function GET() {
@@ -29,9 +29,17 @@ export async function GET() {
     db.listActiveTripsForUser(user.id),
     db.listPendingClaimsForUser(user.email),
   ]);
+  const bundles = await Promise.all(
+    records.slice(0, 12).map((r) => db.getTripBundle(r.trip.id)),
+  );
+  const calendarEvents = bundles
+    .filter((b): b is NonNullable<typeof b> => Boolean(b))
+    .flatMap((b) => buildTripCalendarEvents(b.trip, b.stops, b.segments ?? []))
+    .sort((a, b) => a.date.localeCompare(b.date));
 
   return NextResponse.json({
     pendingClaims,
+    calendarEvents,
     trips: records.map((r) => ({
       id: r.trip.id,
       name: r.trip.name,

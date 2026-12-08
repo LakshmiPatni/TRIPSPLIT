@@ -1,4 +1,9 @@
-import type { PendingInviteClaim, PublicUser, TripSummary } from '../components/types';
+import type {
+  PendingInviteClaim,
+  PublicUser,
+  TripSummary,
+  UserCalendarEvent,
+} from '../components/types';
 import {
   getCurrentUser,
   isDemoLoginEnabled,
@@ -6,11 +11,13 @@ import {
   toPublicUser,
 } from './auth';
 import { getDb } from './db';
+import { buildTripCalendarEvents } from './trip-service';
 
 export async function loadLobbyProps(): Promise<{
   initialUser: PublicUser | null;
   initialTrips: TripSummary[];
   initialPendingClaims: PendingInviteClaim[];
+  initialCalendarEvents: UserCalendarEvent[];
   storageMode: 'postgres' | 'local';
   aiConfigured: boolean;
   allowDemoLogin: boolean;
@@ -21,6 +28,7 @@ export async function loadLobbyProps(): Promise<{
 
   let initialTrips: TripSummary[] = [];
   let initialPendingClaims: PendingInviteClaim[] = [];
+  let initialCalendarEvents: UserCalendarEvent[] = [];
   if (user) {
     const [records, claims] = await Promise.all([
       db.listActiveTripsForUser(user.id),
@@ -42,12 +50,21 @@ export async function loadLobbyProps(): Promise<{
       memberCount: r.memberCount,
       stopCount: r.stopCount,
     }));
+
+    const bundles = await Promise.all(
+      records.slice(0, 12).map((r) => db.getTripBundle(r.trip.id)),
+    );
+    initialCalendarEvents = bundles
+      .filter((b): b is NonNullable<typeof b> => Boolean(b))
+      .flatMap((b) => buildTripCalendarEvents(b.trip, b.stops, b.segments ?? []))
+      .sort((a, b) => a.date.localeCompare(b.date));
   }
 
   return {
     initialUser: user ? toPublicUser(user) : null,
     initialTrips,
     initialPendingClaims,
+    initialCalendarEvents,
     storageMode: db.mode,
     aiConfigured: Boolean(process.env.GEMINI_API_KEY?.trim()),
     allowDemoLogin: isDemoLoginEnabled(),

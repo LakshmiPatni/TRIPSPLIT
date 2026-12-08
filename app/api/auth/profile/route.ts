@@ -5,6 +5,7 @@ import {
   normalizePreferredCurrency,
   toPublicUser,
   validateAvatarUrl,
+  validateUpiId,
 } from '@/server/auth';
 import { getDb } from '@/server/db';
 
@@ -33,12 +34,16 @@ export async function PATCH(request: Request) {
     const nextAvatar =
       body.avatarUrl !== undefined ? validateAvatarUrl(body.avatarUrl) : (user.avatar_url ?? null);
 
+    const nextUpiId =
+      body.upiId !== undefined ? validateUpiId(body.upiId) : (user.upi_id ?? null);
+
     const db = await getDb();
     const updated = await db.upsertUser({
       ...user,
       name: nextName,
       preferred_currency: nextCurrency,
       avatar_url: nextAvatar,
+      upi_id: nextUpiId,
     });
     if (nextName !== user.name) {
       await db.syncMemberDisplayName(user.id, nextName);
