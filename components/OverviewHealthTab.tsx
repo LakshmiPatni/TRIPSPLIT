@@ -19,7 +19,7 @@ import {
   X,
 } from 'lucide-react';
 import { compressImageToDataUrl } from './image-compress';
-import { formatLoggedDateTime, getDestinationPhoto } from './travel-photos';
+import { formatDurationMinutes, formatLoggedDateTime, getDestinationPhoto } from './travel-photos';
 import { formatMinor } from '../src/domain/money';
 import type { WorkspaceDTO } from './types';
 
@@ -36,15 +36,6 @@ const COVER_PRESETS = [
   'https://images.unsplash.com/photo-1464822759023-fed622ff2c3b?auto=format&fit=crop&w=1200&q=80',
   'https://images.unsplash.com/photo-1524492412937-b28074a5d7da?auto=format&fit=crop&w=1200&q=80',
 ];
-
-function formatDurationMinutes(minutes: number): string {
-  if (!minutes) return '0m';
-  const h = Math.floor(minutes / 60);
-  const m = minutes % 60;
-  if (h === 0) return `${m}m`;
-  if (m === 0) return `${h}h`;
-  return `${h}h ${m}m`;
-}
 
 export default function OverviewHealthTab({
   workspace,

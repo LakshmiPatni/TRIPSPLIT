@@ -61,9 +61,10 @@ export default function SettlementTab({
   const [upiModalTransfer, setUpiModalTransfer] = useState<SettlementTransfer | null>(null);
 
   const { analytics, settlement, members } = workspace;
+  const memberByUserId = new Map(members.map((m) => [m.userId, m] as const));
   const focusedMember =
-    members.find((m) => m.userId === selectedUserId) ??
-    members.find((m) => m.userId === workspace.currentUser.userId) ??
+    memberByUserId.get(selectedUserId) ??
+    memberByUserId.get(workspace.currentUser.userId) ??
     members[0];
 
   async function handleSettlementAction(
@@ -120,7 +121,7 @@ export default function SettlementTab({
       ...(settlement.transfers.length === 0
         ? ['All balances are settled!']
         : settlement.transfers.map((t) => {
-            const upi = members.find((m) => m.userId === t.toUserId)?.upiId;
+            const upi = memberByUserId.get(t.toUserId)?.upiId;
             return `• ${t.fromName} → ${t.toName}: *${t.formatted}*${upi ? ` (UPI: ${upi})` : ''}`;
           })),
     ];
@@ -915,7 +916,7 @@ export default function SettlementTab({
         recipientName={upiModalTransfer?.toName ?? ''}
         recipientUpiId={
           upiModalTransfer
-            ? members.find((m) => m.userId === upiModalTransfer.toUserId)?.upiId ?? null
+            ? memberByUserId.get(upiModalTransfer.toUserId)?.upiId ?? null
             : null
         }
         amountMajor={

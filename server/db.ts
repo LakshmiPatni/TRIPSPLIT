@@ -217,7 +217,7 @@ const emptyTables = (): RelationalTables => ({
 });
 
 function cloneTables(tables: RelationalTables): RelationalTables {
-  return JSON.parse(JSON.stringify(tables)) as RelationalTables;
+  return structuredClone(tables);
 }
 
 interface DbGlobal {
@@ -300,13 +300,13 @@ function readLocalTables(): RelationalTables {
 }
 
 function writeLocalTables(tables: RelationalTables): void {
-  const cloned = cloneTables(tables);
-  g.__tripsplitTables = cloned;
+  g.__tripsplitTables = tables;
   const filePath = resolveLocalFilePath();
   const tmpPath = `${filePath}.${process.pid}.tmp`;
   try {
     fs.mkdirSync(path.dirname(filePath), { recursive: true });
-    fs.writeFileSync(tmpPath, JSON.stringify(cloned, null, 2), 'utf8');
+    // Store compact JSON to minimize disk footprint and I/O latency
+    fs.writeFileSync(tmpPath, JSON.stringify(tables), 'utf8');
     fs.renameSync(tmpPath, filePath);
   } catch {
     try {
@@ -396,15 +396,21 @@ class LocalRelationalRepository implements TripSplitDatabase {
 
   async listActiveTripsForUser(userId: string): Promise<TripListRecord[]> {
     const db = readLocalTables();
-    const activeMemberships = db.trip_members.filter(
-      (m) =>
-        m.user_id === userId &&
-        m.is_active &&
-        m.left_at === null &&
-        resolveMemberStatus(m) === 'active' &&
-        !m.is_guest,
-    );
-    const byTripId = new Map(activeMemberships.map((m) => [m.trip_id, m] as const));
+    const byTripId = new Map<string, TripMemberRow>();
+    const memberCountByTrip = new Map<string, number>();
+    const stopCountByTrip = new Map<string, number>();
+
+    for (const m of db.trip_members) {
+      if (m.is_active && m.left_at === null && resolveMemberStatus(m) !== 'left') {
+        memberCountByTrip.set(m.trip_id, (memberCountByTrip.get(m.trip_id) ?? 0) + 1);
+        if (m.user_id === userId && resolveMemberStatus(m) === 'active' && !m.is_guest) {
+          byTripId.set(m.trip_id, m);
+        }
+      }
+    }
+    for (const s of db.stops) {
+      stopCountByTrip.set(s.trip_id, (stopCountByTrip.get(s.trip_id) ?? 0) + 1);
+    }
 
     return db.trips
       .filter((t) => byTripId.has(t.id))
@@ -412,14 +418,8 @@ class LocalRelationalRepository implements TripSplitDatabase {
       .map((trip) => ({
         trip,
         role: byTripId.get(trip.id)!.role,
-        memberCount: db.trip_members.filter(
-          (m) =>
-            m.trip_id === trip.id &&
-            m.is_active &&
-            m.left_at === null &&
-            resolveMemberStatus(m) !== 'left',
-        ).length,
-        stopCount: db.stops.filter((s) => s.trip_id === trip.id).length,
+        memberCount: memberCountByTrip.get(trip.id) ?? 0,
+        stopCount: stopCountByTrip.get(trip.id) ?? 0,
       }));
   }
 
@@ -1196,38 +1196,30 @@ class LocalRelationalRepository implements TripSplitDatabase {
         return;
       }
       db.trips = db.trips.filter((t) => t.id !== params.trip.id);
-      db.trip_members = db.trip_members.filter((m) => m.trip_id !== params.trip.id);
-      db.stops = db.stops.filter((s) => s.trip_id !== params.trip.id);
-      db.route_segments = db.route_segments.filter((seg) => seg.trip_id !== params.trip.id);
-      db.itinerary_versions = db.itinerary_versions.filter((v) => v.trip_id !== params.trip.id);
-      db.expenses = db.expenses.filter((e) => e.trip_id !== params.trip.id);
-      db.expense_splits = db.expense_splits.filter(
-        (es) => es.trip_id !== params.trip.id,
-      );
-      db.expense_audit_logs = db.expense_audit_logs.filter(
-        (a) => a.trip_id !== params.trip.id,
-      );
-      db.trip_notifications = db.trip_notifications.filter(
-        (n) => n.trip_id !== params.trip.id,
-      );
-      db.pending_approvals = db.pending_approvals.filter(
-        (p) => p.trip_id !== params.trip.id,
-      );
-      db.settlement_payments = (db.settlement_payments ?? []).filter(
-        (sp) => sp.trip_id !== params.trip.id,
-      );
-      db.stop_suggestions = db.stop_suggestions.filter(
-        (ss) => ss.trip_id !== params.trip.id,
-      );
-      db.member_locations = db.member_locations.filter(
-        (ml) => ml.trip_id !== params.trip.id,
-      );
-      db.trip_memories = db.trip_memories.filter(
-        (tm) => tm.trip_id !== params.trip.id,
-      );
-      db.trip_messages = db.trip_messages.filter(
-        (msg) => msg.trip_id !== params.trip.id,
-      );
+      const scopedTables = [
+        'trip_members',
+        'stops',
+        'route_segments',
+        'itinerary_versions',
+        'expenses',
+        'expense_splits',
+        'expense_audit_logs',
+        'trip_notifications',
+        'pending_approvals',
+        'settlement_payments',
+        'stop_suggestions',
+        'member_locations',
+        'trip_memories',
+        'trip_messages',
+      ] as const;
+      for (const table of scopedTables) {
+        const rows = db[table] as { trip_id: string }[] | undefined;
+        if (rows) {
+          (db[table] as { trip_id: string }[]) = rows.filter(
+            (r) => r.trip_id !== params.trip.id,
+          );
+        }
+      }
 
       db.trips.push(params.trip);
       db.trip_members.push(...params.members);

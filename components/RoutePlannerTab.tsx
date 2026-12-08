@@ -8,30 +8,26 @@ import {
   ArrowDown,
   ArrowRight,
   ArrowUp,
-  Bike,
-  Bus,
-  Car,
   Clock,
   Compass,
   Edit3,
-  Footprints,
   GripVertical,
   History,
   LocateFixed,
   MapPin,
-  Plane,
   Plus,
   RotateCcw,
   Save,
   Sparkles,
   ThumbsUp,
-  Train,
   Trash2,
   Utensils,
   Wallet,
   X,
 } from 'lucide-react';
 import { TRAVEL_MODES, type TravelMode } from '../src/domain/types';
+import { formatDurationMinutes, toDatetimeLocal } from './travel-photos';
+import TravelModeIcon from './TravelModeIcon';
 import type {
   SuggestionItem,
   SuggestionResponse,
@@ -52,44 +48,6 @@ interface RoutePlannerTabProps {
   onWorkspaceUpdate: (next: WorkspaceDTO) => void;
   onRouteTransportUpdated?: (summary: string) => void;
   onError: (message: string | null) => void;
-}
-
-function TravelModeIcon({ mode }: { mode: TravelMode | null }) {
-  switch (mode) {
-    case 'bus':
-      return <Bus size={16} color="var(--primary)" />;
-    case 'train':
-      return <Train size={16} color="#4338ca" />;
-    case 'flight':
-      return <Plane size={16} color="#0284c7" />;
-    case 'bike/two-wheeler':
-      return <Bike size={16} color="#059669" />;
-    case 'walking':
-      return <Footprints size={16} color="#64748b" />;
-    case 'car/cab':
-    default:
-      return <Car size={16} color="var(--primary)" />;
-  }
-}
-
-function toDatetimeLocal(iso: string | null): string {
-  if (!iso) return '';
-  const d = new Date(iso);
-  if (Number.isNaN(d.getTime())) return '';
-  const pad = (n: number) => String(n).padStart(2, '0');
-  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
-}
-
-function formatDuration(minutes: number | null): string {
-  if (!minutes || minutes <= 0) return 'Pass-through';
-  const days = Math.floor(minutes / 1440);
-  const hours = Math.floor((minutes % 1440) / 60);
-  const mins = minutes % 60;
-  const parts: string[] = [];
-  if (days > 0) parts.push(`${days}d`);
-  if (hours > 0) parts.push(`${hours}h`);
-  if (mins > 0) parts.push(`${mins}m`);
-  return parts.join(' ');
 }
 
 function formatDateTime(iso: string | null): string {
@@ -830,7 +788,7 @@ export default function RoutePlannerTab({
             </h2>
             <p className="muted" style={{ margin: '2px 0 0', fontSize: '0.84rem' }}>
               Drag cards to reorder stops • {workspace.overview.totalRouteDistanceKm} km total •{' '}
-              {formatDuration(workspace.overview.totalRouteMinutes)} travel • Est. Transport:{' '}
+              {formatDurationMinutes(workspace.overview.totalRouteMinutes, 'Pass-through')} travel • Est. Transport:{' '}
               <strong className="mono">{workspace.overview.totalTransportCostFormatted}</strong>
             </p>
           </div>
@@ -1001,7 +959,7 @@ export default function RoutePlannerTab({
                             <span className="badge badge-primary">Final Stop</span>
                           )}
                           <span className="badge badge-member">
-                            <Clock size={12} /> {formatDuration(stop.stayMinutes)}
+                            <Clock size={12} /> {formatDurationMinutes(stop.stayMinutes, 'Pass-through')}
                           </span>
                           <button
                             type="button"
@@ -1131,7 +1089,7 @@ export default function RoutePlannerTab({
 
                       {segment.distanceKm !== null && (
                         <span className="badge badge-member">
-                          {segment.distanceKm} km • {formatDuration(segment.travelMinutes)}
+                          {segment.distanceKm} km • {formatDurationMinutes(segment.travelMinutes, 'Pass-through')}
                         </span>
                       )}
 

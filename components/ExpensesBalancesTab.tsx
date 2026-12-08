@@ -27,7 +27,7 @@ import {
 } from '../src/domain/types';
 import { formatMinor, parseMoneyToMinor } from '../src/domain/money';
 import { compressImageToDataUrl } from './image-compress';
-import { formatLoggedDateTime } from './travel-photos';
+import { formatLoggedDateTime, toDatetimeLocal } from './travel-photos';
 import type {
   WorkspaceDTO,
   WorkspaceExpense,
@@ -56,13 +56,6 @@ function tripDayNumber(startDateIso: string, iso: string): number {
   const target = new Date(iso).getTime();
   if (Number.isNaN(start) || Number.isNaN(target)) return 1;
   return Math.max(1, Math.floor((target - start) / 86_400_000) + 1);
-}
-
-function toDatetimeLocal(iso: string): string {
-  const d = new Date(iso);
-  if (Number.isNaN(d.getTime())) return '';
-  const pad = (n: number) => String(n).padStart(2, '0');
-  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
 }
 
 function memberEligibilityReason(member: WorkspaceMember, occurredIso: string): string | null {

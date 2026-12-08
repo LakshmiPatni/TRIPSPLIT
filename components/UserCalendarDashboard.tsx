@@ -3,41 +3,16 @@
 import { useMemo, useState } from 'react';
 import Link from 'next/link';
 import {
-  Bike,
-  Bus,
   Calendar as CalendarIcon,
-  Car,
   ChevronLeft,
   ChevronRight,
   Download,
-  Footprints,
-  MapPin,
-  Plane,
-  Train,
 } from 'lucide-react';
+import TravelModeIcon from './TravelModeIcon';
 import type { UserCalendarEvent } from './types';
 
 interface UserCalendarDashboardProps {
   events: UserCalendarEvent[];
-}
-
-function EventIcon({ kind }: { kind: UserCalendarEvent['kind'] }) {
-  switch (kind) {
-    case 'flight':
-      return <Plane size={14} color="#0284c7" />;
-    case 'train':
-      return <Train size={14} color="#4338ca" />;
-    case 'bus':
-      return <Bus size={14} color="var(--primary)" />;
-    case 'car/cab':
-      return <Car size={14} color="var(--primary)" />;
-    case 'bike/two-wheeler':
-      return <Bike size={14} color="#059669" />;
-    case 'walking':
-      return <Footprints size={14} color="#64748b" />;
-    default:
-      return <MapPin size={14} color="var(--accent)" />;
-  }
 }
 
 export function downloadEventsIcs(filename: string, items: UserCalendarEvent[]) {
@@ -269,7 +244,7 @@ export default function UserCalendarDashboard({ events }: UserCalendarDashboardP
                 <div key={ev.id} className="card-subtle between" style={{ gap: 10 }}>
                   <div className="stack" style={{ gap: 3 }}>
                     <div className="row" style={{ gap: 6 }}>
-                      <EventIcon kind={ev.kind} />
+                      <TravelModeIcon mode={ev.kind} size={14} />
                       <span className="badge badge-open" style={{ fontSize: '0.67rem' }}>
                         Day {ev.dayNumber}
                       </span>
