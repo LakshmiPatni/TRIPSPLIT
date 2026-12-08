@@ -4,19 +4,23 @@
 
 TripSplit is a collaborative, real-time group trip planner featuring multi-stop segment-first routing, deterministic minor-unit expense splitting (with late-joiner, early-leaver, fixed upfront, and partial split support), minimum-transaction debt settlement, and a context-aware AI Travel Copilot (`TripMate`).
 
+- **Live Deployment:** [https://tripsplit-tau-seven.vercel.app/](https://tripsplit-tau-seven.vercel.app/)
+- **Database Health Check:** [`/api/health`](https://tripsplit-tau-seven.vercel.app/api/health) (`storage: "postgres"` on Neon PostgreSQL)
+
 ---
 
 ## Table of Contents
 1. [Overview](#overview)
-2. [Core Features](#core-features)
-3. [Extra Features Implemented](#extra-features-implemented)
-4. [Tech Stack & Architecture](#tech-stack--architecture)
-5. [How the Late-Joiner, Edge-Case & Settlement Logic Works](#how-the-late-joiner-edge-case--settlement-logic-works)
-6. [Edge Cases Handled](#edge-cases-handled)
-7. [Environment Variables](#environment-variables)
-8. [Local Setup & Verification](#local-setup--verification)
-9. [Sample Demo Scenario (Rajasthan 6-Day Trip)](#sample-demo-scenario-rajasthan-6-day-trip)
-10. [Deployment (Vercel / Render)](#deployment-vercel--render)
+2. [Screenshots](#screenshots)
+3. [Core Features](#core-features)
+4. [Extra Features Implemented](#extra-features-implemented)
+5. [Tech Stack & Architecture](#tech-stack--architecture)
+6. [How the Late-Joiner, Edge-Case & Settlement Logic Works](#how-the-late-joiner-edge-case--settlement-logic-works)
+7. [Edge Cases Handled](#edge-cases-handled)
+8. [Environment Variables](#environment-variables)
+9. [Local Setup & Verification](#local-setup--verification)
+10. [Sample Demo Scenario (Rajasthan 6-Day Trip)](#sample-demo-scenario-rajasthan-6-day-trip)
+11. [Deployment (Vercel / Render)](#deployment-vercel--render)
 
 ---
 
@@ -28,11 +32,27 @@ TripSplit keeps every route edit, shared cost, running balance, and settlement p
 
 ---
 
+## Screenshots
+
+### Workspace Overview & Docked TripMate AI Companion
+![TripSplit Overview and Live TripMate AI Companion](docs/screenshots/overview-copilot.png)
+
+### Interactive Multi-Stop Route Map & Tiered Segment Connections
+![Interactive Multi-Stop Route Map and Transport Legs](docs/screenshots/route-map.png)
+
+### Live Day-by-Day Travel Calendar & `.ICS` Export
+![Day-by-Day Travel Calendar and ICS Export](docs/screenshots/calendar-timeline.png)
+
+### Minimal Debt Settlement, UPI QR & Spend Analytics Charts
+![Minimal Settlement Plan, UPI QR and Analytics Charts](docs/screenshots/settlement-analytics.png)
+
+---
+
 ## Core Features
 
 ### 1. Trip & Group Management
 - **Multi-User Rooms:** Create trips with name, origin, destination, start/end dates, estimated budget, and base currency (`INR`, `USD`, `EUR`, etc.).
-- **Shareable Invites & Join Codes:** Invite via non-guessable 256-bit cryptographic invite tokens (SHA-256 hashed at rest, constant-time verified) or 6-digit join codes (`/join`, `/api/trips/[tripId]/invites`, `/api/join/[token]`).
+- **Shareable Invites & Join Codes:** Invite via non-guessable 256-bit cryptographic invite tokens (SHA-256 hashed at rest, constant-time verified) or 6-digit join codes (`/join`, `/api/trips/join`, `/api/trips/[tripId]/invite/rotate`, `/api/trips/claim`).
 - **Role-Based Access & Member Lifecycle:** `Admin` and `Member` roles (`Active` / `Left` status, automatic `joinedAt` timestamps, admin `leftAt` controls, ownership transfer, and member removal).
 - **Live Collaboration:** Multiple authenticated users share the same server-persisted trip state with real-time Server-Sent Events (SSE) and open-trip sync (`/api/trips/[tripId]/events`, `/api/trips/[tripId]/sync`).
 
@@ -162,7 +182,7 @@ Copy `.env.example` to `.env` (or `.env.local`). Never commit real secrets.
 | `GOOGLE_CLIENT_SECRET` | Optional | Google OAuth 2.0 Client Secret |
 | `GOOGLE_REDIRECT_URI` | Optional | Custom Google OAuth callback URL (defaults dynamically to `<origin>/api/auth/google/callback`) |
 | `GEMINI_API_KEY` | Optional | Google Gemini API key for TripMate AI & Stop Guide; curated offline fallback activates automatically when unset |
-| `AI_MODEL` | Optional | Gemini model identifier (default `gemini-3.8-flash`) |
+| `AI_MODEL` | Optional | Gemini model identifier (default `gemini-3-flash-preview`) |
 | `AI_TIMEOUT_MS` | Optional | Request timeout in ms for Gemini API calls (default `20000`) |
 | `AI_MAX_REQUESTS_PER_MINUTE` | Optional | Per-route AI rate limit threshold (default `20`) |
 | `NEXT_PUBLIC_GOOGLE_MAPS_API_KEY` | Optional | Google Maps JS API key; when omitted, live OpenStreetMap/Leaflet maps render automatically |
@@ -204,5 +224,5 @@ Opening `/demo` or selecting a demo persona loads **Rajasthan Heritage Circuit (
 
 ## Deployment (Vercel / Render)
 
-- **Vercel:** Connect the GitHub repository (Framework Preset: **Next.js**), keep `npm run build`, and add `SESSION_SECRET`, optional `DATABASE_URL` (e.g., Neon or Supabase PostgreSQL), `ALLOW_DEMO_LOGIN=true` (for demo evaluator access), and optional `GEMINI_API_KEY` / Google OAuth env vars.
-- **Render:** Create a Web Service with Build Command `npm install && npm run build` and Start Command `npm run start`, adding the same environment variables above.
+- **Vercel (Live):** Hosted at [https://tripsplit-tau-seven.vercel.app/](https://tripsplit-tau-seven.vercel.app/) backed by **Neon PostgreSQL** (`DATABASE_URL`), `SESSION_SECRET`, `ALLOW_DEMO_LOGIN=true` (for demo evaluator access), `GEMINI_API_KEY`, and `AI_MODEL=gemini-3-flash-preview`. Automatic database schema creation and connectivity are verified via `/api/health`.
+- **Render:** Create a Web Service with Build Command `npm install && npm run build`, Start Command `npm run start`, and Health Check Path `/api/health`, adding the same environment variables above.
