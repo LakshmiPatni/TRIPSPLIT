@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useRef, useState } from 'react';
 import {
   CheckSquare,
   Megaphone,
@@ -29,6 +29,7 @@ export default function GroupPollsChecklist({
   const announcements = workspace.collab?.announcements ?? [];
 
   const [busy, setBusy] = useState(false);
+  const collabReqSeqRef = useRef(0);
   const [newItemText, setNewItemText] = useState('');
   const [newPollQuestion, setNewPollQuestion] = useState('');
   const [newPollCategory, setNewPollCategory] = useState<'Restaurant' | 'Hotel' | 'Activity'>('Activity');
@@ -37,8 +38,104 @@ export default function GroupPollsChecklist({
   const [newAnnouncement, setNewAnnouncement] = useState('');
 
   async function runCollabAction(payload: Record<string, unknown>): Promise<boolean> {
-    if (isClosed || busy) return false;
-    setBusy(true);
+    if (isClosed) return false;
+    const prevWorkspace = workspace;
+    const reqSeq = ++collabReqSeqRef.current;
+    const action = String(payload.action ?? '');
+    const currCollab = workspace.collab ?? { polls: [], checklist: [], announcements: [] };
+    let nextCollab = currCollab;
+
+    if (action === 'vote_poll') {
+      const pollId = String(payload.pollId ?? '');
+      const optionId = String(payload.optionId ?? '');
+      nextCollab = {
+        ...currCollab,
+        polls: currCollab.polls.map((poll) =>
+          poll.id !== pollId
+            ? poll
+            : {
+                ...poll,
+                options: poll.options.map((opt) => {
+                  const already = opt.voterIds.includes(uid);
+                  if (opt.id !== optionId) {
+                    return { ...opt, voterIds: opt.voterIds.filter((id) => id !== uid) };
+                  }
+                  return {
+                    ...opt,
+                    voterIds: already
+                      ? opt.voterIds.filter((id) => id !== uid)
+                      : [...opt.voterIds, uid],
+                  };
+                }),
+              },
+        ),
+      };
+    } else if (action === 'delete_poll') {
+      const pollId = String(payload.pollId ?? '');
+      nextCollab = {
+        ...currCollab,
+        polls: currCollab.polls.filter((p) => p.id !== pollId),
+      };
+    } else if (action === 'add_checklist') {
+      const text = String(payload.text ?? '').trim();
+      if (text) {
+        nextCollab = {
+          ...currCollab,
+          checklist: [
+            ...currCollab.checklist,
+            {
+              id: `opt-chk-${reqSeq}`,
+              text,
+              assignee: workspace.currentUser.displayName,
+              done: false,
+            },
+          ],
+        };
+      }
+    } else if (action === 'toggle_checklist') {
+      const itemId = String(payload.itemId ?? '');
+      nextCollab = {
+        ...currCollab,
+        checklist: currCollab.checklist.map((item) =>
+          item.id === itemId ? { ...item, done: !item.done } : item,
+        ),
+      };
+    } else if (action === 'delete_checklist') {
+      const itemId = String(payload.itemId ?? '');
+      nextCollab = {
+        ...currCollab,
+        checklist: currCollab.checklist.filter((item) => item.id !== itemId),
+      };
+    } else if (action === 'post_announcement') {
+      const text = String(payload.text ?? '').trim();
+      if (text) {
+        nextCollab = {
+          ...currCollab,
+          announcements: [
+            {
+              id: `opt-ann-${reqSeq}`,
+              authorName: workspace.currentUser.displayName,
+              text,
+              createdAt: new Date().toISOString(),
+            },
+            ...currCollab.announcements,
+          ],
+        };
+      }
+    } else if (action === 'delete_announcement') {
+      const announcementId = String(payload.announcementId ?? '');
+      nextCollab = {
+        ...currCollab,
+        announcements: currCollab.announcements.filter((a) => a.id !== announcementId),
+      };
+    }
+
+    if (nextCollab !== currCollab) {
+      onWorkspaceUpdate({ ...workspace, collab: nextCollab });
+    } else {
+      setBusy(true);
+    }
+
     try {
       const res = await fetch(`/api/trips/${workspace.trip.id}/collab`, {
         method: 'POST',
@@ -47,11 +144,18 @@ export default function GroupPollsChecklist({
       });
       const data = (await res.json()) as WorkspaceDTO & { error?: string };
       if (!res.ok) {
+        onWorkspaceUpdate(prevWorkspace);
         onNotify?.('error', data.error || 'Could not update group poll/checklist');
         return false;
       }
-      onWorkspaceUpdate(data);
+      if (reqSeq === collabReqSeqRef.current) {
+        onWorkspaceUpdate(data);
+      }
       return true;
+    } catch {
+      onWorkspaceUpdate(prevWorkspace);
+      onNotify?.('error', 'Network error — please try again.');
+      return false;
     } finally {
       setBusy(false);
     }
@@ -60,38 +164,49 @@ export default function GroupPollsChecklist({
   async function handleCreatePoll(e: React.FormEvent) {
     e.preventDefault();
     if (!newPollQuestion.trim() || !newPollOptionA.trim() || !newPollOptionB.trim()) return;
+    const question = newPollQuestion.trim();
+    const optionA = newPollOptionA.trim();
+    const optionB = newPollOptionB.trim();
+    const category = newPollCategory;
+    setNewPollQuestion('');
+    setNewPollOptionA('');
+    setNewPollOptionB('');
     const ok = await runCollabAction({
       action: 'create_poll',
-      question: newPollQuestion.trim(),
-      optionA: newPollOptionA.trim(),
-      optionB: newPollOptionB.trim(),
-      category: newPollCategory,
+      question,
+      optionA,
+      optionB,
+      category,
     });
-    if (ok) {
-      setNewPollQuestion('');
-      setNewPollOptionA('');
-      setNewPollOptionB('');
+    if (!ok) {
+      setNewPollQuestion(question);
+      setNewPollOptionA(optionA);
+      setNewPollOptionB(optionB);
     }
   }
 
   async function handleAddChecklist(e: React.FormEvent) {
     e.preventDefault();
     if (!newItemText.trim()) return;
+    const text = newItemText.trim();
+    setNewItemText('');
     const ok = await runCollabAction({
       action: 'add_checklist',
-      text: newItemText.trim(),
+      text,
     });
-    if (ok) setNewItemText('');
+    if (!ok) setNewItemText(text);
   }
 
   async function handlePostAnnouncement(e: React.FormEvent) {
     e.preventDefault();
     if (!newAnnouncement.trim()) return;
+    const text = newAnnouncement.trim();
+    setNewAnnouncement('');
     const ok = await runCollabAction({
       action: 'post_announcement',
-      text: newAnnouncement.trim(),
+      text,
     });
-    if (ok) setNewAnnouncement('');
+    if (!ok) setNewAnnouncement(text);
   }
 
   const destName = workspace.trip.destination || 'this trip';

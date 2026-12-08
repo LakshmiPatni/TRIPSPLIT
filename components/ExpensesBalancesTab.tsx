@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useMemo, useState } from 'react';
+import React, { useMemo, useRef, useState } from 'react';
 import { motion } from 'framer-motion';
 import {
   AlertTriangle,
@@ -86,7 +86,8 @@ export default function ExpensesBalancesTab({
   const [editingExpense, setEditingExpense] = useState<WorkspaceExpense | null>(null);
   const [saving, setSaving] = useState(false);
   const [deletingId, setDeletingId] = useState<string | null>(null);
-  const [busyShareKey, setBusyShareKey] = useState<string | null>(null);
+  const [pendingShareKeys, setPendingShareKeys] = useState<Record<string, boolean>>({});
+  const shareReqSeqRef = useRef(0);
   const [modalError, setModalError] = useState<string | null>(null);
 
   // Audit log & receipt preview modals
@@ -416,9 +417,61 @@ export default function ExpensesBalancesTab({
     share: WorkspaceExpenseShareConfirmation,
     action: 'mark_paid' | 'confirm_received' | 'reject_payment',
   ) {
-    const key = `${exp.id}:${share.debtorUserId}:${action}`;
-    setBusyShareKey(key);
+    const key = `${exp.id}:${share.debtorUserId}`;
+    if (pendingShareKeys[key]) return;
+    setPendingShareKeys((prev) => ({ ...prev, [key]: true }));
     onError(null);
+
+    const prevWorkspace = workspace;
+    const reqSeq = ++shareReqSeqRef.current;
+    const nowIso = new Date().toISOString();
+    const nextStatus: WorkspaceExpenseShareConfirmation['status'] =
+      action === 'mark_paid'
+        ? 'marked_paid'
+        : action === 'confirm_received'
+          ? 'confirmed_received'
+          : 'unpaid';
+
+    const optimisticExpenses = workspace.expenses.map((e) => {
+      if (e.id !== exp.id) return e;
+      const nextConfirmations = e.shareConfirmations.map((s) =>
+        s.debtorUserId === share.debtorUserId
+          ? {
+              ...s,
+              status: nextStatus,
+              markedPaidAt:
+                nextStatus === 'unpaid' ? null : (s.markedPaidAt ?? nowIso),
+              confirmedAt: nextStatus === 'confirmed_received' ? nowIso : null,
+            }
+          : s,
+      );
+      return {
+        ...e,
+        version: e.version + 1,
+        shareConfirmations: nextConfirmations,
+        isDone:
+          nextConfirmations.length > 0 &&
+          nextConfirmations.every((s) => s.status === 'confirmed_received'),
+      };
+    });
+
+    const optimisticExp = optimisticExpenses.find((e) => e.id === exp.id);
+    onWorkspaceUpdate({ ...workspace, expenses: optimisticExpenses });
+
+    if (action === 'mark_paid') {
+      onNotify?.(
+        'success',
+        `Marked ${share.amountFormatted} Paid! ${share.recipientName} will be notified to confirm.`,
+      );
+    } else if (action === 'confirm_received') {
+      onNotify?.(
+        'success',
+        optimisticExp?.isDone
+          ? `Confirmed received! "${exp.title}" is now marked DONE ✓`
+          : `Confirmed receipt from ${share.debtorName}!`,
+      );
+    }
+
     try {
       const res = await fetch(
         `/api/trips/${workspace.trip.id}/expenses/${exp.id}/share-status`,
@@ -434,30 +487,27 @@ export default function ExpensesBalancesTab({
       );
       const data = (await res.json()) as WorkspaceDTO & { error?: string };
       if (res.status === 409) {
+        onWorkspaceUpdate(prevWorkspace);
         await refreshLatestOnConflict(data.error || 'Share changed concurrently — reloaded.');
         return;
       }
       if (!res.ok) {
+        onWorkspaceUpdate(prevWorkspace);
         onError(data.error || 'Could not update share confirmation');
         return;
       }
-      onWorkspaceUpdate(data);
-      const nextExp = data.expenses.find((e) => e.id === exp.id);
-      if (action === 'mark_paid') {
-        onNotify?.(
-          'success',
-          `Marked ${share.amountFormatted} Paid! ${share.recipientName} will be notified to confirm.`,
-        );
-      } else if (action === 'confirm_received') {
-        onNotify?.(
-          'success',
-          nextExp?.isDone
-            ? `Confirmed received! "${exp.title}" is now marked DONE ✓`
-            : `Confirmed receipt from ${share.debtorName}!`,
-        );
+      if (reqSeq === shareReqSeqRef.current) {
+        onWorkspaceUpdate(data);
       }
+    } catch {
+      onWorkspaceUpdate(prevWorkspace);
+      onError('Network error while updating payment status — please try again.');
     } finally {
-      setBusyShareKey(null);
+      setPendingShareKeys((prev) => {
+        const next = { ...prev };
+        delete next[key];
+        return next;
+      });
     }
   }
 
@@ -649,7 +699,7 @@ export default function ExpensesBalancesTab({
                             <button
                               type="button"
                               className="btn btn-sm btn-accent"
-                              disabled={Boolean(busyShareKey)}
+                              disabled={Boolean(pendingShareKeys[`${exp.id}:${s.debtorUserId}`])}
                               onClick={() =>
                                 handleShareStatusAction(exp, s, 'confirm_received')
                               }
@@ -659,7 +709,7 @@ export default function ExpensesBalancesTab({
                             <button
                               type="button"
                               className="btn btn-sm"
-                              disabled={Boolean(busyShareKey)}
+                              disabled={Boolean(pendingShareKeys[`${exp.id}:${s.debtorUserId}`])}
                               onClick={() =>
                                 handleShareStatusAction(exp, s, 'reject_payment')
                               }
@@ -676,7 +726,7 @@ export default function ExpensesBalancesTab({
                           <button
                             type="button"
                             className="btn btn-sm btn-primary"
-                            disabled={Boolean(busyShareKey)}
+                            disabled={Boolean(pendingShareKeys[`${exp.id}:${s.debtorUserId}`])}
                             onClick={() => handleShareStatusAction(exp, s, 'mark_paid')}
                           >
                             Mark as Paid

@@ -39,7 +39,10 @@ export async function POST(
 
   try {
     const db = await getDb();
-    const bundle = await db.getTripBundle(tripId);
+    const [bundle, userRooms] = await Promise.all([
+      db.getTripBundle(tripId),
+      db.listActiveTripsForUser(user.id),
+    ]);
     if (!bundle) throw new ForbiddenError('Trip not found');
 
     const caller = requireRoomActiveMember(bundle, user.id);
@@ -51,7 +54,7 @@ export async function POST(
     const stopName =
       matchedStop?.name ?? cleanText(body.stopName, 100) ?? bundle.trip.destination;
 
-    await db.createMemory({
+    const newMemory = {
       id: `mempost-${randomUUID().slice(0, 8)}`,
       trip_id: tripId,
       stop_id: matchedStop?.id ?? null,
@@ -62,11 +65,10 @@ export async function POST(
       image_url: safeImageUrl,
       reactions: {},
       created_at: new Date().toISOString(),
-    });
-
-    const updated = (await db.getTripBundle(tripId))!;
-    const userRooms = await db.listActiveTripsForUser(user.id);
-    return NextResponse.json(buildTripWorkspaceDTO(updated, user.id, userRooms), {
+    };
+    await db.createMemory(newMemory);
+    bundle.memories = [newMemory, ...bundle.memories];
+    return NextResponse.json(buildTripWorkspaceDTO(bundle, user.id, userRooms), {
       status: 201,
     });
   } catch (error) {
@@ -99,15 +101,26 @@ export async function PATCH(
 
   try {
     const db = await getDb();
-    const bundle = await db.getTripBundle(tripId);
+    const [bundle, userRooms] = await Promise.all([
+      db.getTripBundle(tripId),
+      db.listActiveTripsForUser(user.id),
+    ]);
     if (!bundle) throw new ForbiddenError('Trip not found');
 
     requireRoomActiveMember(bundle, user.id);
 
     await db.toggleMemoryReaction(tripId, memoryId, emoji, user.id);
-    const updated = (await db.getTripBundle(tripId))!;
-    const userRooms = await db.listActiveTripsForUser(user.id);
-    return NextResponse.json(buildTripWorkspaceDTO(updated, user.id, userRooms));
+    const mem = bundle.memories.find((m) => m.id === memoryId);
+    if (mem) {
+      const existing = mem.reactions?.[emoji] ?? [];
+      mem.reactions = {
+        ...(mem.reactions ?? {}),
+        [emoji]: existing.includes(user.id)
+          ? existing.filter((id) => id !== user.id)
+          : [...existing, user.id],
+      };
+    }
+    return NextResponse.json(buildTripWorkspaceDTO(bundle, user.id, userRooms));
   } catch (error) {
     const mapped = mapAuthError(error);
     return NextResponse.json({ error: mapped.message }, { status: mapped.status });

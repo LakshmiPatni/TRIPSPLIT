@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useRef, useState } from 'react';
 import { motion } from 'framer-motion';
 import { BookOpen, Camera, Heart, MapPin, MessageCircle, Send, Share2, X } from 'lucide-react';
 import { getDestinationPhoto } from './travel-photos';
@@ -33,6 +33,7 @@ export default function SocialTripTab({
 
   const [chatText, setChatText] = useState('');
   const [sendingChat, setSendingChat] = useState(false);
+  const socialReqSeqRef = useRef(0);
   const [recapOpen, setRecapOpen] = useState(false);
 
   async function handlePostMemory(e: React.FormEvent) {
@@ -64,14 +65,41 @@ export default function SocialTripTab({
   }
 
   async function handleToggleReaction(memoryId: string, emoji: string) {
-    const res = await fetch(`/api/trips/${workspace.trip.id}/memories`, {
-      method: 'PATCH',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ memoryId, emoji }),
+    const prevWorkspace = workspace;
+    const reqSeq = ++socialReqSeqRef.current;
+    const uid = workspace.currentUser.userId;
+    onWorkspaceUpdate({
+      ...workspace,
+      memories: workspace.memories.map((m) => {
+        if (m.id !== memoryId) return m;
+        const currList = m.reactions?.[emoji] ?? [];
+        return {
+          ...m,
+          reactions: {
+            ...(m.reactions ?? {}),
+            [emoji]: currList.includes(uid)
+              ? currList.filter((id) => id !== uid)
+              : [...currList, uid],
+          },
+        };
+      }),
     });
-    if (res.ok) {
+    try {
+      const res = await fetch(`/api/trips/${workspace.trip.id}/memories`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ memoryId, emoji }),
+      });
+      if (!res.ok) {
+        onWorkspaceUpdate(prevWorkspace);
+        return;
+      }
       const data = (await res.json()) as WorkspaceDTO;
-      onWorkspaceUpdate(data);
+      if (reqSeq === socialReqSeqRef.current) {
+        onWorkspaceUpdate(data);
+      }
+    } catch {
+      onWorkspaceUpdate(prevWorkspace);
     }
   }
 
@@ -91,21 +119,45 @@ export default function SocialTripTab({
 
   async function handleSendMessage(e: React.FormEvent) {
     e.preventDefault();
-    if (!chatText.trim()) return;
-    setSendingChat(true);
+    const trimmed = chatText.trim();
+    if (!trimmed) return;
+    const prevWorkspace = workspace;
+    const reqSeq = ++socialReqSeqRef.current;
+    setChatText('');
+    onWorkspaceUpdate({
+      ...workspace,
+      messages: [
+        ...workspace.messages,
+        {
+          id: `opt-msg-${reqSeq}`,
+          senderUserId: workspace.currentUser.userId,
+          senderName: workspace.currentUser.displayName,
+          body: trimmed,
+          kind: 'chat',
+          createdAt: new Date().toISOString(),
+        },
+      ],
+    });
     try {
       const res = await fetch(`/api/trips/${workspace.trip.id}/messages`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ body: chatText }),
+        body: JSON.stringify({ body: trimmed }),
       });
       const data = (await res.json()) as WorkspaceDTO & { error?: string };
       if (!res.ok) {
+        onWorkspaceUpdate(prevWorkspace);
+        setChatText(trimmed);
         onNotify('error', data.error || 'Could not send message');
         return;
       }
-      onWorkspaceUpdate(data);
-      setChatText('');
+      if (reqSeq === socialReqSeqRef.current) {
+        onWorkspaceUpdate(data);
+      }
+    } catch {
+      onWorkspaceUpdate(prevWorkspace);
+      setChatText(trimmed);
+      onNotify('error', 'Network error while sending message.');
     } finally {
       setSendingChat(false);
     }

@@ -22,16 +22,24 @@ export async function POST(
 
   try {
     const db = await getDb();
-    const bundle = await db.getTripBundle(tripId);
+    const [bundle, userRooms] = await Promise.all([
+      db.getTripBundle(tripId),
+      db.listActiveTripsForUser(user.id),
+    ]);
     if (!bundle) throw new ForbiddenError('Trip not found');
 
     requireRoomActiveMember(bundle, user.id);
     requireOpenTrip(rowToDomainTrip(bundle.trip));
 
     await db.toggleStopVote(tripId, stopId, user.id);
-    const updatedBundle = (await db.getTripBundle(tripId))!;
-    const userRooms = await db.listActiveTripsForUser(user.id);
-    return NextResponse.json(buildTripWorkspaceDTO(updatedBundle, user.id, userRooms));
+    const stop = bundle.stops.find((s) => s.id === stopId);
+    if (stop) {
+      const prevVotes = stop.votes ?? [];
+      stop.votes = prevVotes.includes(user.id)
+        ? prevVotes.filter((v) => v !== user.id)
+        : [...prevVotes, user.id];
+    }
+    return NextResponse.json(buildTripWorkspaceDTO(bundle, user.id, userRooms));
   } catch (error) {
     const mapped = mapAuthError(error);
     return NextResponse.json({ error: mapped.message }, { status: mapped.status });

@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useRef, useState } from 'react';
 import dynamic from 'next/dynamic';
 import { AnimatePresence, motion } from 'framer-motion';
 import {
@@ -79,6 +79,7 @@ export default function RoutePlannerTab({
   const [modalOpen, setModalOpen] = useState(false);
   const [editingStop, setEditingStop] = useState<WorkspaceStop | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
+  const routeReqSeqRef = useRef(0);
   const [dragIndex, setDragIndex] = useState<number | null>(null);
   const [dragOverIndex, setDragOverIndex] = useState<number | null>(null);
 
@@ -355,7 +356,19 @@ export default function RoutePlannerTab({
 
   async function handleChangeSegmentMode(segment: WorkspaceRouteSegment, nextMode: TravelMode) {
     onError(null);
-    setBusyId(segment.id);
+    const prevWorkspace = workspace;
+    const reqSeq = ++routeReqSeqRef.current;
+    onWorkspaceUpdate({
+      ...workspace,
+      segments: (workspace.segments ?? []).map((seg) =>
+        seg.id === segment.id ? { ...seg, travelMode: nextMode } : seg,
+      ),
+    });
+    if (isAdmin && !isClosed) {
+      onRouteTransportUpdated?.(
+        `${segment.fromStopName} -> ${segment.toStopName} (${nextMode})`,
+      );
+    }
     try {
       const res = await fetch(
         `/api/trips/${workspace.trip.id}/segments/${segment.id}`,
@@ -364,18 +377,19 @@ export default function RoutePlannerTab({
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
             travelMode: nextMode,
-            expectedTripVersion: workspace.trip.version,
+            expectedTripVersion: prevWorkspace.trip.version,
           }),
         },
       );
-      const ok = await applyRouteResponse(res, 'Could not update segment transport mode');
-      if (ok && isAdmin && !isClosed) {
-        onRouteTransportUpdated?.(
-          `${segment.fromStopName} -> ${segment.toStopName} (${nextMode})`,
-        );
+      if (reqSeq === routeReqSeqRef.current) {
+        const ok = await applyRouteResponse(res, 'Could not update segment transport mode');
+        if (!ok && res.status !== 409) {
+          onWorkspaceUpdate(prevWorkspace);
+        }
       }
-    } finally {
-      setBusyId(null);
+    } catch {
+      onWorkspaceUpdate(prevWorkspace);
+      onError('Network error while updating travel mode.');
     }
   }
 
@@ -436,19 +450,30 @@ export default function RoutePlannerTab({
 
   async function submitReorder(nextOrder: WorkspaceStop[]) {
     onError(null);
-    setBusyId(nextOrder[0]?.id ?? 'reorder');
+    const prevWorkspace = workspace;
+    const reqSeq = ++routeReqSeqRef.current;
+    onWorkspaceUpdate({
+      ...workspace,
+      stops: nextOrder.map((s, idx) => ({ ...s, position: idx })),
+    });
     try {
       const res = await fetch(`/api/trips/${workspace.trip.id}/stops/reorder`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           orderedStopIds: nextOrder.map((s) => s.id),
-          expectedTripVersion: workspace.trip.version,
+          expectedTripVersion: prevWorkspace.trip.version,
         }),
       });
-      await applyRouteResponse(res, 'Could not reorder stops');
-    } finally {
-      setBusyId(null);
+      if (reqSeq === routeReqSeqRef.current) {
+        const ok = await applyRouteResponse(res, 'Could not reorder stops');
+        if (!ok && res.status !== 409) {
+          onWorkspaceUpdate(prevWorkspace);
+        }
+      }
+    } catch {
+      onWorkspaceUpdate(prevWorkspace);
+      onError('Network error while reordering stops.');
     }
   }
 
@@ -477,7 +502,20 @@ export default function RoutePlannerTab({
 
   async function handleVoteStop(stop: WorkspaceStop) {
     if (isClosed) return;
-    setBusyId(stop.id);
+    const prevWorkspace = workspace;
+    const reqSeq = ++routeReqSeqRef.current;
+    const uid = workspace.currentUser.userId;
+    onWorkspaceUpdate({
+      ...workspace,
+      stops: workspace.stops.map((s) => {
+        if (s.id !== stop.id) return s;
+        const currVotes = s.votes ?? [];
+        const nextVotes = currVotes.includes(uid)
+          ? currVotes.filter((v) => v !== uid)
+          : [...currVotes, uid];
+        return { ...s, votes: nextVotes, voteCount: nextVotes.length };
+      }),
+    });
     try {
       const res = await fetch(
         `/api/trips/${workspace.trip.id}/stops/${stop.id}/vote`,
@@ -485,12 +523,16 @@ export default function RoutePlannerTab({
       );
       const data = (await res.json()) as WorkspaceDTO & { error?: string };
       if (!res.ok) {
+        onWorkspaceUpdate(prevWorkspace);
         onError(data.error || 'Could not vote on stop');
         return;
       }
-      onWorkspaceUpdate(data);
-    } finally {
-      setBusyId(null);
+      if (reqSeq === routeReqSeqRef.current) {
+        onWorkspaceUpdate(data);
+      }
+    } catch {
+      onWorkspaceUpdate(prevWorkspace);
+      onError('Network error while updating stop vote.');
     }
   }
 

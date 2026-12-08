@@ -69,6 +69,7 @@ export interface TripSplitDatabase {
   listDemoUsers(): Promise<UserRow[]>;
   createSession(session: SessionRow): Promise<SessionRow>;
   findSessionById(id: string): Promise<SessionRow | null>;
+  findUserBySessionId(id: string): Promise<UserRow | null>;
   deleteSession(id: string): Promise<void>;
   listActiveTripsForUser(userId: string): Promise<TripListRecord[]>;
   listAllTrips(): Promise<TripRow[]>;
@@ -386,6 +387,15 @@ class LocalRelationalRepository implements TripSplitDatabase {
       return null;
     }
     return row;
+  }
+
+  async findUserBySessionId(id: string): Promise<UserRow | null> {
+    const db = readLocalTables();
+    const row = db.sessions.find((s) => s.id === id);
+    if (!row || new Date(row.expires_at).getTime() <= Date.now()) {
+      return null;
+    }
+    return db.users.find((u) => u.id === row.user_id) ?? null;
   }
 
   async deleteSession(id: string): Promise<void> {
@@ -1775,6 +1785,18 @@ class PostgresRepository implements TripSplitDatabase {
       expires_at: new Date(String(r.expires_at)).toISOString(),
       created_at: new Date(String(r.created_at)).toISOString(),
     };
+  }
+
+  async findUserBySessionId(id: string): Promise<UserRow | null> {
+    const res = await this.pool.query(
+      `SELECT u.*
+       FROM sessions s
+       JOIN users u ON u.id = s.user_id
+       WHERE s.id = $1 AND s.expires_at > NOW()
+       LIMIT 1`,
+      [id],
+    );
+    return res.rows[0] ? this.mapUser(res.rows[0]) : null;
   }
 
   async deleteSession(id: string): Promise<void> {

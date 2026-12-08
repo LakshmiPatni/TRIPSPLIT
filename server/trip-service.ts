@@ -275,10 +275,10 @@ export async function emitTripLiveActivity(params: {
     | 'budget'
     | 'reminder'
     | 'trip';
-}): Promise<void> {
-  if (params.trip.status !== 'open') return;
+}): Promise<TripNotificationRow | null> {
+  if (params.trip.status !== 'open') return null;
   const createdAt = new Date().toISOString();
-  await params.db.createNotification({
+  const notification: TripNotificationRow = {
     id: `notif-${randomUUID().slice(0, 8)}`,
     trip_id: params.trip.id,
     kind: params.kind,
@@ -289,7 +289,8 @@ export async function emitTripLiveActivity(params: {
     target_user_id: params.targetUserId ?? null,
     read_by: [params.actorUserId],
     created_at: createdAt,
-  });
+  };
+  await params.db.createNotification(notification);
   publishTripEvent({
     id: `evt-${randomUUID().slice(0, 8)}`,
     tripId: params.trip.id,
@@ -300,6 +301,7 @@ export async function emitTripLiveActivity(params: {
     summary: `${params.title}: ${params.body}`,
     createdAt,
   });
+  return notification;
 }
 
 export async function checkAndEmitBudgetAlert(params: {

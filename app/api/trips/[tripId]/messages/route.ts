@@ -23,24 +23,26 @@ export async function POST(
 
   try {
     const db = await getDb();
-    const bundle = await db.getTripBundle(tripId);
+    const [bundle, userRooms] = await Promise.all([
+      db.getTripBundle(tripId),
+      db.listActiveTripsForUser(user.id),
+    ]);
     if (!bundle) throw new ForbiddenError('Trip not found');
 
     const caller = requireRoomActiveMember(bundle, user.id);
 
-    await db.createMessage({
+    const newMsg = {
       id: `msg-${randomUUID().slice(0, 8)}`,
       trip_id: tripId,
       sender_user_id: user.id,
       sender_name: caller.display_name,
       body: text,
-      kind: 'chat',
+      kind: 'chat' as const,
       created_at: new Date().toISOString(),
-    });
-
-    const updated = (await db.getTripBundle(tripId))!;
-    const userRooms = await db.listActiveTripsForUser(user.id);
-    return NextResponse.json(buildTripWorkspaceDTO(updated, user.id, userRooms), {
+    };
+    await db.createMessage(newMsg);
+    bundle.messages = [...bundle.messages, newMsg];
+    return NextResponse.json(buildTripWorkspaceDTO(bundle, user.id, userRooms), {
       status: 201,
     });
   } catch (error) {

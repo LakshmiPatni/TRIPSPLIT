@@ -27,13 +27,15 @@ export async function POST(
 
   try {
     const db = await getDb();
-    const bundle = await db.getTripBundle(tripId);
+    const [bundle, userRooms] = await Promise.all([
+      db.getTripBundle(tripId),
+      db.listActiveTripsForUser(user.id),
+    ]);
     if (!bundle) throw new ForbiddenError('Trip not found');
 
     const caller = requireRoomActiveMember(bundle, user.id);
     requireOpenTrip(rowToDomainTrip(bundle.trip));
 
-    const userRooms = await db.listActiveTripsForUser(user.id);
     const currentDto = buildTripWorkspaceDTO(bundle, user.id, userRooms);
     const current: TripCollabState = currentDto.collab;
     let next: TripCollabState = {
@@ -160,8 +162,9 @@ export async function POST(
       createdAt: new Date().toISOString(),
     });
 
-    const updatedBundle = (await db.getTripBundle(tripId))!;
-    return NextResponse.json(buildTripWorkspaceDTO(updatedBundle, user.id, userRooms));
+    bundle.collab = next;
+    bundle.trip.version = (bundle.trip.version ?? 1) + 1;
+    return NextResponse.json(buildTripWorkspaceDTO(bundle, user.id, userRooms));
   } catch (error) {
     const mapped = mapAuthError(error);
     return NextResponse.json({ error: mapped.message }, { status: mapped.status });

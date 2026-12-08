@@ -240,8 +240,9 @@ export default function TripWorkspaceClient({ initialWorkspace }: TripWorkspaceC
             summary?: string;
             actorUserId?: string | null;
           };
-          if (evt.kind === 'heartbeat') return;
-          if (evt.summary && evt.actorUserId !== currentUserIdRef.current) {
+          if (evt.kind === 'heartbeat' || evt.kind === 'connected') return;
+          if (evt.actorUserId === currentUserIdRef.current) return;
+          if (evt.summary) {
             notify('success', evt.summary);
           }
           void refreshWorkspace();
@@ -260,6 +261,10 @@ export default function TripWorkspaceClient({ initialWorkspace }: TripWorkspaceC
 
   async function handleMarkNotificationsRead() {
     if (isClosed) return;
+    setWorkspace((curr) => ({
+      ...curr,
+      notifications: curr.notifications.map((n) => ({ ...n, isRead: true })),
+    }));
     setMarkingRead(true);
     try {
       const res = await fetch(`/api/trips/${workspace.trip.id}/sync`, {
@@ -395,10 +400,16 @@ export default function TripWorkspaceClient({ initialWorkspace }: TripWorkspaceC
       const res = await fetch('/api/auth/demo-persona', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ userId }),
+        body: JSON.stringify({ userId, tripId: workspace.trip.id }),
       });
       if (!res.ok) {
         notify('error', 'Could not switch demo persona');
+        return;
+      }
+      const data = (await res.json()) as { workspace?: WorkspaceDTO };
+      if (data.workspace) {
+        setWorkspace(data.workspace);
+        notify('success', `Switched to ${data.workspace.currentUser.displayName}.`);
         return;
       }
       const wsRes = await fetch(`/api/trips/${workspace.trip.id}`);

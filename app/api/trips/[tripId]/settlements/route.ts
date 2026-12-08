@@ -33,7 +33,10 @@ export async function POST(
 
   try {
     const db = await getDb();
-    const bundle = await db.getTripBundle(tripId);
+    const [bundle, userRooms] = await Promise.all([
+      db.getTripBundle(tripId),
+      db.listActiveTripsForUser(user.id),
+    ]);
     if (!bundle) throw new ForbiddenError('Trip not found');
 
     const caller = requireRoomActiveMember(bundle, user.id);
@@ -54,7 +57,7 @@ export async function POST(
         throw new ForbiddenError('Only the creditor or admin can send a payment reminder');
       }
       const formatted = formatMinor(amountMinor, bundle.trip.base_currency, decimals);
-      await emitTripLiveActivity({
+      const notif = await emitTripLiveActivity({
         db,
         trip: bundle.trip,
         kind: 'payment',
@@ -65,9 +68,8 @@ export async function POST(
         targetUserId: debtor.user_id,
         realtimeKind: 'payment',
       });
-      const updatedBundle = (await db.getTripBundle(tripId))!;
-      const userRooms = await db.listActiveTripsForUser(user.id);
-      return NextResponse.json(buildTripWorkspaceDTO(updatedBundle, user.id, userRooms));
+      if (notif) bundle.notifications = [notif, ...bundle.notifications];
+      return NextResponse.json(buildTripWorkspaceDTO(bundle, user.id, userRooms));
     }
 
     if (body.action === 'mark_paid') {
@@ -111,7 +113,7 @@ export async function POST(
       await db.upsertSettlementPayment(row);
 
       const formatted = formatMinor(amountMinor, bundle.trip.base_currency, decimals);
-      await emitTripLiveActivity({
+      const notif = await emitTripLiveActivity({
         db,
         trip: bundle.trip,
         kind: 'payment',
@@ -123,9 +125,10 @@ export async function POST(
         realtimeKind: 'payment',
       });
 
-      const updatedBundle = (await db.getTripBundle(tripId))!;
-      const userRooms = await db.listActiveTripsForUser(user.id);
-      return NextResponse.json(buildTripWorkspaceDTO(updatedBundle, user.id, userRooms));
+      bundle.settlementPayments = [row, ...(bundle.settlementPayments ?? [])];
+      bundle.trip.version = (bundle.trip.version ?? 1) + 1;
+      if (notif) bundle.notifications = [notif, ...bundle.notifications];
+      return NextResponse.json(buildTripWorkspaceDTO(bundle, user.id, userRooms));
     }
 
     if (body.action === 'confirm_received' || body.action === 'reject_payment') {
@@ -144,15 +147,16 @@ export async function POST(
 
       const nextStatus =
         body.action === 'confirm_received' ? 'confirmed_received' : 'rejected';
-      await db.upsertSettlementPayment({
+      const updatedPayment: SettlementPaymentRow = {
         ...payment,
         status: nextStatus,
         confirmed_at: nextStatus === 'confirmed_received' ? nowIso : null,
-      });
+      };
+      await db.upsertSettlementPayment(updatedPayment);
 
       const debtor = bundle.members.find((m) => m.user_id === payment.from_user_id);
       const formatted = formatMinor(payment.amount_minor, bundle.trip.base_currency, decimals);
-      await emitTripLiveActivity({
+      const notif = await emitTripLiveActivity({
         db,
         trip: bundle.trip,
         kind: 'payment',
@@ -170,9 +174,12 @@ export async function POST(
         realtimeKind: 'payment',
       });
 
-      const updatedBundle = (await db.getTripBundle(tripId))!;
-      const userRooms = await db.listActiveTripsForUser(user.id);
-      return NextResponse.json(buildTripWorkspaceDTO(updatedBundle, user.id, userRooms));
+      bundle.settlementPayments = (bundle.settlementPayments ?? []).map((p) =>
+        p.id === updatedPayment.id ? updatedPayment : p,
+      );
+      bundle.trip.version = (bundle.trip.version ?? 1) + 1;
+      if (notif) bundle.notifications = [notif, ...bundle.notifications];
+      return NextResponse.json(buildTripWorkspaceDTO(bundle, user.id, userRooms));
     }
 
     throw new Error('Unsupported settlement action');

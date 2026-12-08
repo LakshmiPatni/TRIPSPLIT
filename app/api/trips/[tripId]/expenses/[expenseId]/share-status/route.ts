@@ -3,7 +3,11 @@ import { NextResponse } from 'next/server';
 import { cleanText, ForbiddenError, requireOpenTrip } from '@/src/index';
 import { getCurrentUser } from '@/server/auth';
 import { getDb } from '@/server/db';
-import { rowToDomainTrip } from '@/server/schema';
+import {
+  rowToDomainTrip,
+  type ExpenseAuditRow,
+  type ExpenseShareConfirmation,
+} from '@/server/schema';
 import {
   buildTripWorkspaceDTO,
   emitTripLiveActivity,
@@ -36,7 +40,10 @@ export async function POST(
 
   try {
     const db = await getDb();
-    const bundle = await db.getTripBundle(tripId);
+    const [bundle, userRooms] = await Promise.all([
+      db.getTripBundle(tripId),
+      db.listActiveTripsForUser(user.id),
+    ]);
     if (!bundle) throw new ForbiddenError('Trip not found');
 
     const caller = requireRoomActiveMember(bundle, user.id);
@@ -58,28 +65,28 @@ export async function POST(
 
     const nowIso = new Date().toISOString();
     const note = cleanText(body.note, 200);
+    let nextConfirmation: ExpenseShareConfirmation;
+    let auditEntry: ExpenseAuditRow | null = null;
+    let notifParams: {
+      title: string;
+      body: string;
+      targetUserId: string | null;
+    };
 
     if (body.action === 'mark_paid') {
       if (user.id !== debtorId && caller.role !== 'admin') {
         throw new ForbiddenError('Only the person who owes this share (or Admin) can mark it Paid');
       }
-      await db.updateExpenseShareConfirmation({
-        tripId,
-        expenseId,
+      nextConfirmation = {
         debtorUserId: debtorId,
-        confirmation: {
-          debtorUserId: debtorId,
-          recipientUserId: shareItem.recipientUserId,
-          amountMinor: shareItem.amountMinor,
-          status: 'marked_paid',
-          markedPaidAt: nowIso,
-          confirmedAt: null,
-          note,
-        },
-        expectedVersion: body.expectedVersion,
-      });
-
-      await db.createExpenseAudit({
+        recipientUserId: shareItem.recipientUserId,
+        amountMinor: shareItem.amountMinor,
+        status: 'marked_paid',
+        markedPaidAt: nowIso,
+        confirmedAt: null,
+        note,
+      };
+      auditEntry = {
         id: `aud-${randomUUID().slice(0, 8)}`,
         trip_id: tripId,
         expense_id: expenseId,
@@ -88,19 +95,12 @@ export async function POST(
         actor_name: caller.display_name,
         summary: `${shareItem.debtorName} marked ${shareItem.amountFormatted} Paid to ${shareItem.recipientName} for "${expDto.title}"`,
         created_at: nowIso,
-      });
-
-      await emitTripLiveActivity({
-        db,
-        trip: bundle.trip,
-        kind: 'payment',
+      };
+      notifParams = {
         title: `${shareItem.debtorName} paid ${shareItem.amountFormatted}`,
         body: `${shareItem.debtorName} marked their share for "${expDto.title}" as Paid. Tap "Yes, Received" to confirm!`,
-        actorUserId: user.id,
-        actorName: caller.display_name,
         targetUserId: shareItem.recipientUserId,
-        realtimeKind: 'payment',
-      });
+      };
     } else if (body.action === 'confirm_received') {
       if (user.id !== shareItem.recipientUserId && caller.role !== 'admin') {
         throw new ForbiddenError(
@@ -111,28 +111,21 @@ export async function POST(
         throw new Error(`${shareItem.debtorName} has not marked this share as Paid yet`);
       }
 
-      await db.updateExpenseShareConfirmation({
-        tripId,
-        expenseId,
+      nextConfirmation = {
         debtorUserId: debtorId,
-        confirmation: {
-          debtorUserId: debtorId,
-          recipientUserId: shareItem.recipientUserId,
-          amountMinor: shareItem.amountMinor,
-          status: 'confirmed_received',
-          markedPaidAt: shareItem.markedPaidAt ?? nowIso,
-          confirmedAt: nowIso,
-          note: note ?? shareItem.note ?? null,
-        },
-        expectedVersion: body.expectedVersion,
-      });
-
-      const afterBundle = (await db.getTripBundle(tripId))!;
-      const afterDto = buildTripWorkspaceDTO(afterBundle, user.id, []);
-      const updatedExp = afterDto.expenses.find((e) => e.id === expenseId);
-      const isNowDone = Boolean(updatedExp?.isDone);
-
-      await db.createExpenseAudit({
+        recipientUserId: shareItem.recipientUserId,
+        amountMinor: shareItem.amountMinor,
+        status: 'confirmed_received',
+        markedPaidAt: shareItem.markedPaidAt ?? nowIso,
+        confirmedAt: nowIso,
+        note: note ?? shareItem.note ?? null,
+      };
+      const isNowDone =
+        expDto.shareConfirmations.length > 0 &&
+        expDto.shareConfirmations.every((s) =>
+          s.debtorUserId === debtorId ? true : s.status === 'confirmed_received',
+        );
+      auditEntry = {
         id: `aud-${randomUUID().slice(0, 8)}`,
         trip_id: tripId,
         expense_id: expenseId,
@@ -143,61 +136,71 @@ export async function POST(
           isNowDone ? ` — "${expDto.title}" is now DONE!` : ''
         }`,
         created_at: nowIso,
-      });
-
-      await emitTripLiveActivity({
-        db,
-        trip: afterBundle.trip,
-        kind: 'payment',
+      };
+      notifParams = {
         title: isNowDone ? `Expense Done: ${expDto.title}` : 'Payment confirmed received',
         body: isNowDone
           ? `${shareItem.recipientName} confirmed ${shareItem.debtorName}'s ${shareItem.amountFormatted}. All shares confirmed — expense marked Done!`
           : `${shareItem.recipientName} confirmed receiving ${shareItem.amountFormatted} from ${shareItem.debtorName}.`,
-        actorUserId: user.id,
-        actorName: caller.display_name,
         targetUserId: isNowDone ? null : debtorId,
-        realtimeKind: 'payment',
-      });
-
-      const userRooms = await db.listActiveTripsForUser(user.id);
-      return NextResponse.json(buildTripWorkspaceDTO((await db.getTripBundle(tripId))!, user.id, userRooms));
+      };
     } else if (body.action === 'reject_payment') {
       if (user.id !== shareItem.recipientUserId && caller.role !== 'admin') {
         throw new ForbiddenError('Only the recipient can reset an unreceived payment');
       }
-      await db.updateExpenseShareConfirmation({
-        tripId,
-        expenseId,
+      nextConfirmation = {
         debtorUserId: debtorId,
-        confirmation: {
-          debtorUserId: debtorId,
-          recipientUserId: shareItem.recipientUserId,
-          amountMinor: shareItem.amountMinor,
-          status: 'unpaid',
-          markedPaidAt: null,
-          confirmedAt: null,
-          note: note ?? 'Payment not yet received',
-        },
-        expectedVersion: body.expectedVersion,
-      });
-      await emitTripLiveActivity({
-        db,
-        trip: bundle.trip,
-        kind: 'payment',
+        recipientUserId: shareItem.recipientUserId,
+        amountMinor: shareItem.amountMinor,
+        status: 'unpaid',
+        markedPaidAt: null,
+        confirmedAt: null,
+        note: note ?? 'Payment not yet received',
+      };
+      notifParams = {
         title: 'Payment not confirmed yet',
         body: `${shareItem.recipientName} asked to re-check ${shareItem.amountFormatted} for "${expDto.title}".`,
-        actorUserId: user.id,
-        actorName: caller.display_name,
         targetUserId: debtorId,
-        realtimeKind: 'payment',
-      });
+      };
     } else {
       return NextResponse.json({ error: 'Invalid share status action' }, { status: 400 });
     }
 
-    const updatedBundle = (await db.getTripBundle(tripId))!;
-    const userRooms = await db.listActiveTripsForUser(user.id);
-    return NextResponse.json(buildTripWorkspaceDTO(updatedBundle, user.id, userRooms));
+    await db.updateExpenseShareConfirmation({
+      tripId,
+      expenseId,
+      debtorUserId: debtorId,
+      confirmation: nextConfirmation,
+      expectedVersion: body.expectedVersion,
+    });
+
+    const [, notif] = await Promise.all([
+      auditEntry ? db.createExpenseAudit(auditEntry) : Promise.resolve(),
+      emitTripLiveActivity({
+        db,
+        trip: bundle.trip,
+        kind: 'payment',
+        title: notifParams.title,
+        body: notifParams.body,
+        actorUserId: user.id,
+        actorName: caller.display_name,
+        targetUserId: notifParams.targetUserId,
+        realtimeKind: 'payment',
+      }),
+    ]);
+
+    // Update in-memory bundle cleanly instead of running a second 15-table getTripBundle round-trip
+    expRow.share_confirmations = {
+      ...(expRow.share_confirmations ?? {}),
+      [debtorId]: nextConfirmation,
+    };
+    expRow.version = (expRow.version ?? 1) + 1;
+    expRow.updated_at = nowIso;
+    bundle.trip.version = (bundle.trip.version ?? 1) + 1;
+    if (auditEntry) bundle.expenseAuditLogs = [auditEntry, ...bundle.expenseAuditLogs];
+    if (notif) bundle.notifications = [notif, ...bundle.notifications];
+
+    return NextResponse.json(buildTripWorkspaceDTO(bundle, user.id, userRooms));
   } catch (error) {
     const mapped = mapAuthError(error);
     return NextResponse.json({ error: mapped.message }, { status: mapped.status });

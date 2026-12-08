@@ -242,12 +242,8 @@ export async function getCurrentUser(): Promise<UserRow | null> {
   if (!payload) return null;
 
   const db = await getDb();
-  const session = await db.findSessionById(payload.sid);
-  if (!session || session.user_id !== payload.userId) {
-    return null;
-  }
-  const user = await db.findUserById(session.user_id);
-  if (!user || user.is_guest) return null;
+  const user = await db.findUserBySessionId(payload.sid);
+  if (!user || user.id !== payload.userId || user.is_guest) return null;
   return user;
 }
 

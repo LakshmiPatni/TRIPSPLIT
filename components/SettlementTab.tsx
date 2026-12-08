@@ -1,6 +1,6 @@
 'use client';
 
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import {
   ArrowRight,
   BellRing,
@@ -57,6 +57,7 @@ export default function SettlementTab({
   const [confirmClose, setConfirmClose] = useState(false);
   const [copied, setCopied] = useState(false);
   const [busyKey, setBusyKey] = useState<string | null>(null);
+  const settlementReqSeqRef = useRef(0);
   const [selectedUserId, setSelectedUserId] = useState(workspace.currentUser.userId);
   const [upiModalTransfer, setUpiModalTransfer] = useState<SettlementTransfer | null>(null);
 
@@ -72,8 +73,62 @@ export default function SettlementTab({
     payload: Record<string, unknown>,
     successMsg: string,
   ) {
+    if (busyKey === key) return;
     onError(null);
     setBusyKey(key);
+    const prevWorkspace = workspace;
+    const reqSeq = ++settlementReqSeqRef.current;
+    const action = String(payload.action ?? '');
+    const nowIso = new Date().toISOString();
+
+    if (action === 'mark_paid') {
+      const fromUserId = String(payload.fromUserId ?? workspace.currentUser.userId);
+      const toUserId = String(payload.toUserId ?? '');
+      const amountMinor = Number(payload.amountMinor ?? 0);
+      const transfer = workspace.settlement.transfers.find(
+        (t) => t.fromUserId === fromUserId && t.toUserId === toUserId,
+      );
+      const optimisticPayment = {
+        id: `opt-sp-${reqSeq}`,
+        fromUserId,
+        fromName:
+          transfer?.fromName ??
+          memberByUserId.get(fromUserId)?.displayName ??
+          workspace.currentUser.displayName,
+        toUserId,
+        toName: transfer?.toName ?? memberByUserId.get(toUserId)?.displayName ?? 'Member',
+        amountMinor,
+        amountFormatted:
+          transfer?.formatted ?? `${workspace.trip.baseCurrency} ${(amountMinor / 100).toFixed(2)}`,
+        status: 'marked_paid' as const,
+        note: null,
+        markedPaidAt: nowIso,
+        confirmedAt: null,
+      };
+      onWorkspaceUpdate({
+        ...workspace,
+        settlementPayments: [optimisticPayment, ...(workspace.settlementPayments ?? [])],
+      });
+    } else if (action === 'confirm_received' || action === 'reject_payment') {
+      const paymentId = String(payload.paymentId ?? '');
+      const nextStatus =
+        action === 'confirm_received' ? ('confirmed_received' as const) : ('rejected' as const);
+      onWorkspaceUpdate({
+        ...workspace,
+        settlementPayments: (workspace.settlementPayments ?? []).map((p) =>
+          p.id === paymentId
+            ? {
+                ...p,
+                status: nextStatus,
+                confirmedAt: nextStatus === 'confirmed_received' ? nowIso : null,
+              }
+            : p,
+        ),
+      });
+    }
+
+    onNotify?.('success', successMsg);
+
     try {
       const res = await fetch(`/api/trips/${workspace.trip.id}/settlements`, {
         method: 'POST',
@@ -82,11 +137,16 @@ export default function SettlementTab({
       });
       const data = (await res.json()) as WorkspaceDTO & { error?: string };
       if (!res.ok) {
+        onWorkspaceUpdate(prevWorkspace);
         onError(data.error || 'Could not update settlement payment');
         return;
       }
-      onWorkspaceUpdate(data);
-      onNotify?.('success', successMsg);
+      if (reqSeq === settlementReqSeqRef.current) {
+        onWorkspaceUpdate(data);
+      }
+    } catch {
+      onWorkspaceUpdate(prevWorkspace);
+      onError('Network error while saving settlement status — please try again.');
     } finally {
       setBusyKey(null);
     }
